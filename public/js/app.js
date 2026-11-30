@@ -162,7 +162,7 @@ function buildShell() {
     <div class="scrim" id="scrim"></div>
     <div class="content">
       <header class="topbar"><button class="menubtn" id="menubtn" aria-label="Menu">${svg(I.menu)}<span>Menu</span></button>
-        <div class="top-t"><b class="top-brand">Vithai</b><span id="toptitle"></span></div>
+        <div class="top-t"><a class="top-brand" href="#/home" title="Home">Vithai</a><span id="toptitle"></span></div>
         <button class="btn toolsbtn" id="toolsbtn">${svg(I.bolt, 16)}<span>Quick actions</span></button>
         <button class="avatar small" id="avbtn" title="${esc(S.me.name)} · account" aria-label="Account">${initial()}</button></header>
       <main id="main"></main>

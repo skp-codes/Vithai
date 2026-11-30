@@ -114,7 +114,8 @@ h2, h3 { letter-spacing: -.015em; }
 .menubtn { display: inline-flex; align-items: center; gap: 8px; border: 0; cursor: pointer; padding: 9px 14px; border-radius: 12px; font-weight: 700; font-size: 13.5px; color: #fff; background: linear-gradient(135deg, var(--accent-2), var(--accent)); box-shadow: 0 4px 14px color-mix(in srgb, var(--accent-2) 35%, transparent); }
 .menubtn:hover { filter: brightness(1.06); }
 .top-t { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
-.top-t .top-brand { display: none; font-size: 17px; }
+.top-t .top-brand { display: none; font-size: 17px; font-weight: 800; color: var(--ink); text-decoration: none; padding: 4px 2px; }
+.top-t .top-brand:hover { color: var(--accent); }
 .top-t #toptitle { font-weight: 650; font-size: 15px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toolsbtn { border-radius: 12px; }
 main { min-width: 0; padding: 26px calc(32px + var(--sar)) calc(64px + var(--sab)) 32px; max-width: 1480px; width: 100%; }
