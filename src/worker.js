@@ -413,6 +413,8 @@ async function putSettings(request, env, me) {
   if (Array.isArray(b.usBasket)) s.usBasket = b.usBasket.slice(0, 100).map((x) => ({ key: str(x.key, 200), name: str(x.name, 200), weight: Math.max(0, num(x.weight) ?? 1) })).filter((x) => x.key);
   if (b.stockCriteria && typeof b.stockCriteria === 'object') s.stockCriteria = b.stockCriteria;
   if (b.niftyPlan && typeof b.niftyPlan === 'object') s.niftyPlan = b.niftyPlan;
+  // Appearance (theme mode and colour), so it follows you across devices
+  if (b.ui && typeof b.ui === 'object') s.ui = { mode: ['auto', 'light', 'dark'].includes(b.ui.mode) ? b.ui.mode : 'auto', accent: /^[a-z]{3,12}$/.test(b.ui.accent || '') ? b.ui.accent : 'emerald' };
   // Named personal ranking filters, per page (fund section, Indian stocks, US stocks), and which one each page uses by default
   const SCOPE = /^(fund:[a-z]+|stock:(in|us))$/;
   if (b.myFilters && typeof b.myFilters === 'object') {

@@ -1,9 +1,10 @@
 // Vithai front-end: a small single-page app with hash routes.
-import { api, esc, inr, num, pct, signCls, today, thisMonth, monthLabel, toast, openModal, xirr, waitForXLSX, possessive, vrTrackerNote } from './util.js'; // eslint-disable-line no-unused-vars
+import { api, esc, inr, num, pct, signCls, today, thisMonth, monthLabel, toast, openModal, xirr, waitForXLSX, possessive, vrTrackerNote, VR_TRACKER_URL as VR_TRACKER } from './util.js'; // eslint-disable-line no-unused-vars
 import { METRICS, SLOTS, DEFAULT_CRITERIA, rankFunds } from './ranking.js';
 import { renderStocks, usPriceLookup } from './stocks.js'; // eslint-disable-line no-unused-vars
 import { renderPlan, recordModal } from './plan.js';
 import { metricPicker, guessGroup } from './picker.js';
+import { ACCENTS, MODES, applyTheme, themeNow } from './theme.js';
 import { fundScope, stockScope, filtersFor, filterById, defaultIdFor, viewIdFor, setViewing, filterBarHTML, filterActionsHTML, wireFilterBar, nameModal, patchFilters, patchDefault, newFilterId, migrateLegacy, filterName } from './filters.js';
 import { nameKey, cleanName } from './names.js';
 import { guessDir } from './stocks.js';
@@ -31,6 +32,7 @@ function presetAlloc(key, usSlot) {
 }
 
 const ICONS = {
+  home: '<path d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1z"/>',
   setup: '<path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>',
   funds: '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>',
   plan: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
@@ -42,8 +44,14 @@ const ICONS = {
   site: '<path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/>',
 };
 const mine = () => esc(possessive(S.me.name));
-const routes = () => (S.me?.siteAdmin ? [...ROUTES, ['site', 'Site admin']] : ROUTES);
-const ROUTES = [['setup', 'Setup'], ['funds', 'Fund dashboard'], ['stocks-in', 'Indian stocks'], ['stocks-us', 'US stocks'], ['plan', 'Monthly plan'], ['portfolio', 'Portfolio'], ['data', 'Data'], ['household', 'Household']];
+// Side menu, in groups
+const NAV = () => [
+  ['Overview', [['home', 'Home']]],
+  ['Plan', [['plan', 'Monthly plan'], ['portfolio', 'Portfolio']]],
+  ['Research', [['funds', 'Fund dashboard'], ['stocks-in', 'Indian stocks'], ['stocks-us', 'US stocks']]],
+  ['Settings', [['setup', 'Setup'], ['data', 'Data'], ['household', 'Household'], ...(S.me?.siteAdmin ? [['site', 'Site admin']] : [])]],
+];
+const routes = () => NAV().flatMap(([, items]) => items);
 
 // ---------------------------------------------------------------- boot & routing
 async function boot() {
@@ -54,6 +62,7 @@ async function boot() {
   if (!S.me) return renderAuth();
   if (S.me.householdStatus !== 'active' || S.me.status !== 'active') return renderPending();
   await loadData();
+  if (S.settings.ui) applyTheme(S.settings.ui);
   window.addEventListener('hashchange', route);
   route();
 }
@@ -111,28 +120,175 @@ function flattenFacts(f) {
 }
 
 function route() {
-  const r = (location.hash.replace('#/', '') || 'setup').split('/')[0];
-  S.route = routes().some(([k]) => k === r) ? r : 'setup';
+  const r = (location.hash.replace('#/', '') || 'home').split('/')[0];
+  S.route = routes().some(([k]) => k === r) ? r : 'home';
   renderShell();
 }
 
-function renderShell() {
-  const nav = routes().map(([k, label]) => `<a href="#/${k}" class="${S.route === k ? 'on' : ''}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg><span>${label}</span>${k === 'site' || k === 'household' ? `<b class="nbadge" data-badge="${k}" hidden></b>` : ''}</a>`).join('');
-  app.innerHTML = `<div class="shell">
-    <aside class="rail">
-      <div class="brand"><div class="logo"><svg width="20" height="20" viewBox="0 0 32 32"><path d="M9 22c3-1 4-4 5-8s3-6 6-6c-1 3-1 5 1 7s2 5-1 7c-3 2-8 1-11 0z" fill="#fff"/></svg></div><div><h1>VITHAI</h1><p>Plant monthly, grow steadily</p></div></div>
+const svg = (d, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const I = {
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  logout: '<path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>',
+  chevron: '<path d="M15 18l-6-6 6-6"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/>',
+};
+const isDesktop = () => matchMedia('(min-width: 1024px)').matches;
+const initial = () => esc((S.me.name || S.me.username || '?').trim().charAt(0).toUpperCase());
+const pageLabel = () => routes().find(([k]) => k === S.route)?.[1] || '';
+
+// The frame is built once; moving between pages only swaps the main area. force = rebuild (e.g. name changed).
+function renderShell(force = false) {
+  if (force || !document.getElementById('shell')) buildShell();
+  document.querySelectorAll('#side .nav a').forEach((a) => a.classList.toggle('on', a.dataset.r === S.route));
+  document.getElementById('toptitle').textContent = pageLabel();
+  document.title = `${pageLabel()} · Vithai`;
+  closeDrawers();
+  sideMonth();
+  renderPage();
+}
+
+function buildShell() {
+  let collapsed = false;
+  try { collapsed = localStorage.getItem('vithai.nav') === 'collapsed'; } catch { /* ignore */ }
+  const nav = NAV().map(([g, items]) => `<div class="nav-group">${esc(g)}</div>${items.map(([k, label]) => `<a href="#/${k}" data-r="${k}" title="${esc(label)}">${svg(ICONS[k])}<span>${esc(label)}</span>${k === 'site' || k === 'household' ? `<b class="nbadge" data-badge="${k}" hidden></b>` : ''}</a>`).join('')}`).join('');
+  app.innerHTML = `<div class="shell ${collapsed ? 'collapsed' : ''}" id="shell">
+    <aside class="side" id="side" aria-label="Menu">
+      <div class="side-head"><a href="#/home" class="brand"><div class="logo"><svg width="20" height="20" viewBox="0 0 32 32"><path d="M9 22c3-1 4-4 5-8s3-6 6-6c-1 3-1 5 1 7s2 5-1 7c-3 2-8 1-11 0z" fill="#fff"/></svg></div><div class="brand-t"><h1>Vithai</h1><p>Investment planner</p></div></a>
+        <button class="iconbtn side-close" id="sideclose" aria-label="Close menu">${svg(I.close)}</button></div>
       <nav class="nav">${nav}</nav>
-      <div class="rail-foot"><div class="avatar">${esc((S.me.name || S.me.username || '?').trim().charAt(0).toUpperCase())}</div>
-        <div style="min-width:0"><div class="who" title="@${esc(S.me.username)}">${esc(S.me.name)}</div><div class="hh">${esc(S.me.householdName)}</div></div>
-        <button id="logout" title="Sign out" aria-label="Sign out"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg></button></div>
+      <div class="side-card" id="sidemonth"></div>
+      <button class="nav-out" id="logout" title="Sign out">${svg(I.logout)}<span>Sign out</span></button>
+      <div class="side-user"><div class="avatar">${initial()}</div><div class="su-t"><b>${esc(S.me.name)}</b><span>${esc(S.me.email || `@${S.me.username}`)}</span><span>${esc(S.me.householdName)}</span></div></div>
     </aside>
-    <main id="main"></main></div>`;
+    <div class="scrim" id="scrim"></div>
+    <div class="content">
+      <header class="topbar"><button class="menubtn" id="menubtn" aria-label="Menu">${svg(I.menu)}<span>Menu</span></button>
+        <div class="top-t"><b class="top-brand">Vithai</b><span id="toptitle"></span></div>
+        <button class="btn toolsbtn" id="toolsbtn">${svg(I.bolt, 16)}<span>Quick actions</span></button>
+        <button class="avatar small" id="avbtn" title="${esc(S.me.name)} · account" aria-label="Account">${initial()}</button></header>
+      <main id="main"></main>
+    </div>
+    <aside class="tools" id="tools" aria-label="Quick actions"></aside>
+  </div>`;
+  const shell = document.getElementById('shell');
+  document.getElementById('menubtn').onclick = () => {
+    if (isDesktop()) { shell.classList.toggle('collapsed'); try { localStorage.setItem('vithai.nav', shell.classList.contains('collapsed') ? 'collapsed' : 'open'); } catch { /* ignore */ } }
+    else shell.classList.add('nav-open');
+  };
+  document.getElementById('sideclose').onclick = closeDrawers;
+  document.getElementById('scrim').onclick = closeDrawers;
+  document.getElementById('toolsbtn').onclick = () => { drawTools(); shell.classList.add('tools-open'); };
+  document.getElementById('avbtn').onclick = () => { location.hash = '#/household'; };
+  document.querySelectorAll('#side .nav a').forEach((a) => (a.onclick = () => { if (a.dataset.r === S.route) closeDrawers(); }));
   document.getElementById('logout').onclick = async () => { await api('POST', '/api/auth/logout'); location.hash = ''; location.reload(); };
+  if (!window.__vithaiKeys) { window.__vithaiKeys = true; document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawers(); }); }
   refreshBadges();
+}
+function closeDrawers() { document.getElementById('shell')?.classList.remove('nav-open', 'tools-open'); }
+
+function renderPage() {
   const main = document.getElementById('main');
+  main.scrollTop = 0; window.scrollTo(0, 0);
   const ctx = { S, saveSettings, chosenFund, rankedFor, isExcluded };
-  ({ setup: renderSetup, funds: renderFunds, 'stocks-in': (m) => renderStocks(m, 'in', ctx), 'stocks-us': (m) => renderStocks(m, 'us', ctx), plan: (m) => renderPlan(m, ctx), portfolio: renderPortfolio, data: renderData, household: renderHousehold, site: renderSiteAdmin })[S.route](main);
+  const r = ({ home: renderHome, setup: renderSetup, funds: renderFunds, 'stocks-in': (m) => renderStocks(m, 'in', ctx), 'stocks-us': (m) => renderStocks(m, 'us', ctx), plan: (m) => renderPlan(m, ctx), portfolio: renderPortfolio, data: renderData, household: renderHousehold, site: renderSiteAdmin })[S.route](main);
+  Promise.resolve(r).then(() => { if (S.after) { const sel = S.after; S.after = null; setTimeout(() => document.querySelector(sel)?.click(), 50); } });
   if (S.me.mustChangePassword) promptPasswordChange(true);
+}
+
+// This month at a glance, in the side menu
+async function monthSummary() {
+  const m = thisMonth();
+  const [{ plan, previous }, { transactions }] = await Promise.all([api('GET', `/api/plans/${m}`), api('GET', `/api/transactions?month=${m}`)]);
+  const lines = plan?.lines || previous?.lines || [];
+  const planned = lines.reduce((a, l) => a + (l.amount || 0), 0);
+  const bought = transactions.reduce((a, t) => a + (t.amount || 0), 0);
+  return { m, plan, lines, planned, bought, transactions, saved: !!plan };
+}
+async function sideMonth() {
+  const el = document.getElementById('sidemonth');
+  if (!el) return;
+  try {
+    const x = await monthSummary();
+    const p = x.planned ? Math.min(100, Math.round(x.bought / x.planned * 100)) : 0;
+    el.innerHTML = `<div class="sc-top"><span>📅 ${esc(monthLabel(x.m))}</span><span class="sc-pill">${p}%</span></div>
+      <div class="sc-big">${inr(x.bought)} <small>of ${inr(x.planned)}</small></div>
+      <div class="sc-bar"><i style="width:${p}%"></i></div>
+      <div class="sc-note">${x.planned - x.bought > 0 ? `${inr(x.planned - x.bought)} still to invest` : x.planned ? 'All invested this month 🎉' : 'No plan yet this month'}</div>
+      <a class="btn small sc-btn" href="#/plan">Open monthly plan</a>`;
+  } catch { el.innerHTML = ''; }
+}
+
+// Right-hand panel: shortcuts and appearance
+function drawTools() {
+  const t = document.getElementById('tools');
+  const ui = themeNow();
+  const go = (hash, after) => () => { S.after = after || null; closeDrawers(); if (location.hash === hash) renderPage(); else location.hash = hash; };
+  const acts = [
+    ['📝', 'Record this month\'s purchases', '#/plan'],
+    ['➕', 'Add a Nifty 50 stock to this month', '#/plan', '#naddstock'],
+    ['⬇️', 'Export my portfolio', '#/portfolio', '#pexport'],
+    ['📈', 'Compare funds', '#/funds'],
+    ['📥', 'Load Tickertape data', '#/data'],
+    ['⚙️', 'Change my allocation', '#/setup'],
+  ];
+  t.innerHTML = `<div class="tools-head"><b>${svg(I.bolt, 16)} Quick actions</b><button class="iconbtn" id="toolsclose" aria-label="Close">${svg(I.close)}</button></div>
+    <div class="tools-list">${acts.map(([e, l], i) => `<button class="tool" data-t="${i}"><span class="te">${e}</span><span>${esc(l)}</span></button>`).join('')}
+      <a class="tool" href="${VR_TRACKER}" target="_blank" rel="noopener"><span class="te">🌍</span><span>Which international funds are open? ↗</span></a></div>
+    <div class="tools-sec">Appearance</div>
+    <div class="seg full" id="modeseg">${Object.entries(MODES).map(([k, l]) => `<button data-mode="${k}" class="${ui.mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="swatches">${Object.entries(ACCENTS).map(([k, a]) => `<button class="swatch ${ui.accent === k ? 'on' : ''}" data-accent="${k}" title="${esc(a.label)}" style="--sw:${a.swatch}"><i></i><span>${esc(a.label)}</span></button>`).join('')}</div>
+    <p class="note">Saved to your account, so it follows you to your other devices.</p>`;
+  document.getElementById('toolsclose').onclick = closeDrawers;
+  t.querySelectorAll('[data-t]').forEach((b) => { const a = acts[+b.dataset.t]; b.onclick = go(a[2], a[3]); });
+  const setUi = async (patch) => {
+    const ui2 = applyTheme({ ...themeNow(), ...patch }); drawTools();
+    try { await api('PUT', '/api/settings', { ui: ui2 }); S.settings.ui = ui2; } catch { /* kept on this device */ }
+  };
+  t.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => setUi({ mode: b.dataset.mode })));
+  t.querySelectorAll('[data-accent]').forEach((b) => (b.onclick = () => setUi({ accent: b.dataset.accent })));
+}
+
+// ---------------------------------------------------------------- home
+async function renderHome(main) {
+  const first = (S.me.name || '').trim().split(/\s+/)[0] || S.me.username;
+  const h = new Date().getHours();
+  const hello = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  const set = S.settings.monthlyTotal > 0;
+  main.innerHTML = `<div class="hello"><div class="hello-e">🌱</div><h2>${hello}, ${esc(first)} 👋</h2><p>Here's your money for ${esc(monthLabel(thisMonth()))}.</p></div><div class="boot" style="height:160px">Loading…</div>`;
+  let x, pf = null;
+  try {
+    [x, pf] = await Promise.all([monthSummary(), exportRows([{ id: S.me.id, username: S.me.username, name: S.me.name }], S.me.id).catch(() => null)]);
+  } catch (e) { main.querySelector('.boot').textContent = e.message; return; }
+  const sum = pf?.summary?.[0];
+  const p = x.planned ? Math.min(100, Math.round(x.bought / x.planned * 100)) : 0;
+  const bySlot = Object.keys(SLOTS).map((k) => {
+    const ls = x.lines.filter((l) => l.slot === k), tx = x.transactions.filter((t) => t.slot === k);
+    return { k, planned: ls.reduce((a, l) => a + (l.amount || 0), 0), bought: tx.reduce((a, t) => a + t.amount, 0), n: ls.length };
+  }).filter((r) => r.planned || r.bought);
+  const slotOf = Object.fromEntries(Object.entries(SLOTS).map(([k, v]) => [v.label, k]));
+  const val = {}; let totVal = 0;
+  for (const hd of pf?.holdings || []) { const k = slotOf[hd.Section]; val[k] = (val[k] || 0) + (hd['Current value (₹)'] || 0); totVal += hd['Current value (₹)'] || 0; }
+  const alloc = Object.keys(SLOTS).filter((k) => (S.settings.alloc?.[k] || 0) > 0 || val[k]).map((k) => ({ k, target: S.settings.alloc?.[k] || 0, actual: totVal ? val[k] / totVal * 100 || 0 : 0 }));
+  const left = Math.max(0, x.planned - x.bought);
+  const chips = [['📝', 'Record purchases', '#/plan'], ['📈', 'Fund dashboard', '#/funds'], ['🥧', 'Portfolio', '#/portfolio'], ['⬇️', 'Export', '#/portfolio', '#pexport'], ['🇮🇳', 'Nifty 50 stocks', '#/stocks-in']];
+  main.innerHTML = `
+    <div class="hello"><div class="hello-e">🌱</div><h2>${hello}, ${esc(first)} 👋</h2><p>Here's your money for ${esc(monthLabel(x.m))}.</p>
+      <div class="chips center">${chips.map(([e, l], i) => `<button class="qchip" data-c="${i}">${e} ${esc(l)}</button>`).join('')}</div></div>
+    ${set ? '' : `<div class="card welcome"><h3>Start with Setup</h3><p class="sub">Tell Vithai how much you invest each month and how to split it. Your monthly plan and fund picks follow from that.</p><a class="btn primary" href="#/setup">Go to Setup</a></div>`}
+    <div class="hstats">
+      <a class="hstat hero" href="#/plan"><div class="k">📅 This month</div><div class="v">${inr(x.bought)}</div><div class="d">of ${inr(x.planned)} planned · ${p}%</div><div class="sc-bar light"><i style="width:${p}%"></i></div></a>
+      <a class="hstat" href="#/plan"><div class="k">⏳ Still to invest</div><div class="v">${inr(left)}</div><div class="d">${x.saved ? (left ? 'this month' : 'all done 🎉') : 'plan not saved yet'}</div></a>
+      <a class="hstat" href="#/portfolio"><div class="k">💼 Portfolio value</div><div class="v">${sum ? inr(sum['Current value (₹)']) : '–'}</div><div class="d">${sum ? `invested ${inr(sum['Total buy cost (₹)'])}` : 'nothing recorded yet'}</div></a>
+      <a class="hstat" href="#/portfolio"><div class="k">📈 Gain</div><div class="v ${sum && sum['Profit (₹)'] < 0 ? 'neg' : 'pos'}">${sum ? `${sum['Profit (₹)'] >= 0 ? '+' : '−'}${inr(Math.abs(sum['Profit (₹)']))}` : '–'}</div><div class="d">${sum ? `${pct(sum['Profit %'] ?? 0)}${sum['XIRR %'] !== null && sum['XIRR %'] !== undefined ? ` · XIRR ${pct(sum['XIRR %'])}` : ''}` : ''}</div></a>
+    </div>
+    <div class="grid2">
+      <div class="card"><div class="sechead"><div><h3 style="margin:0">${esc(monthLabel(x.m))} by section</h3><p class="note" style="margin:2px 0 0">${x.saved ? 'From your saved plan' : 'Draft from last month or your allocation; open the plan to save it'}</p></div><div class="row tight"><a class="btn small" href="#/plan">Open plan</a></div></div>
+        ${bySlot.length ? bySlot.map((r) => { const q = r.planned ? Math.min(100, Math.round(r.bought / r.planned * 100)) : 100; return `<div class="secrow"><div class="sr-t"><b>${esc(SLOTS[r.k].label)}</b><span class="${q >= 100 ? 'pos' : 'muted'}">${q >= 100 ? '✓ bought' : `${inr(r.bought)} of ${inr(r.planned)}`}</span></div><div class="sc-bar"><i style="width:${q}%"></i></div></div>`; }).join('') : '<p class="note">No plan for this month yet.</p>'}
+      </div>
+      <div class="card"><div class="sechead"><div><h3 style="margin:0">Allocation</h3><p class="note" style="margin:2px 0 0">Target (line) vs what you hold now (bar)</p></div><div class="row tight"><a class="btn small" href="#/setup">Change</a></div></div>
+        ${alloc.length ? alloc.map((a) => `<div class="alloc-row"><span>${esc(SLOTS[a.k].short)}</span><div class="bars"><div class="actual" style="width:${Math.min(100, a.actual)}%"></div><div class="target" style="left:calc(${Math.min(100, a.target)}% - 1px)"></div></div><span class="muted r">${Math.round(a.actual)}% / ${a.target}%</span></div>`).join('') : '<p class="note">Set your allocation in Setup.</p>'}
+      </div>
+    </div>`;
+  main.querySelectorAll('[data-c]').forEach((b) => { const c = chips[+b.dataset.c]; b.onclick = () => { S.after = c[3] || null; location.hash = c[2]; }; });
 }
 
 // ---------------------------------------------------------------- my ranking filters (Setup)
@@ -983,7 +1139,7 @@ async function renderHousehold(main) {
   document.getElementById('accf').onsubmit = async (e) => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(e.target).entries());
-    try { const r = await api('PUT', '/api/me/account', d); Object.assign(S.me, r.user); toast('Account updated'); renderShell(); } catch (err) { toast(err.message); }
+    try { const r = await api('PUT', '/api/me/account', d); Object.assign(S.me, r.user); toast('Account updated'); renderShell(true); } catch (err) { toast(err.message); }
   };
   document.getElementById('bkme').onclick = () => downloadBackup('me').catch((e) => toast(e.message));
   document.getElementById('bkhh')?.addEventListener('click', () => downloadBackup('household').catch((e) => toast(e.message)));

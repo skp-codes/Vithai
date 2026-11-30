@@ -165,3 +165,10 @@ On the Fund dashboard and the stock pages, the metrics in your score are listed 
 
 Save named sets of filters and metrics ("Save as new filter…" on any ranking panel, or **+ New filter** in Setup → My ranking filters). Each filter belongs to one page: a fund section (large cap, mid/small cap, debt, international funds, gold), Indian stocks (Nifty 50) or US stocks (international), and is only offered there. Pick each page's default (★) in Setup or with "Make this my default"; your plan picks funds using each section's default. Filters can be edited (change it, then Save changes), renamed and deleted from the page or from Setup. Criteria saved by older versions become a filter called "My criteria".
 
+### Look and feel
+
+- **☰ Menu** opens the side menu (Home, Plan, Research, Settings). On a computer it collapses to a slim icon rail and remembers your choice; on a phone it slides in over the page.
+- **Home** shows a greeting, this month's progress, portfolio value and gain, progress by section and target vs actual allocation, with quick-action chips.
+- **Quick actions** (⚡, top right) has shortcuts (record purchases, add a Nifty 50 stock, export, compare funds, load data, change allocation, open international funds) and **Appearance**: Auto / Light / Dark and six colours (Vithai green, Violet, Ocean blue, Saffron, Rose, Graphite). Your choice is saved to your account.
+- **Install on your phone:** open Vithai in Chrome, menu ⋮ → *Add to Home screen* (iPhone Safari: Share → *Add to Home Screen*). It appears as **Vithai** with its own icon and opens full screen.
+
