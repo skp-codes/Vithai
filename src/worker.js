@@ -414,7 +414,7 @@ async function putSettings(request, env, me) {
   if (b.stockCriteria && typeof b.stockCriteria === 'object') s.stockCriteria = b.stockCriteria;
   if (b.niftyPlan && typeof b.niftyPlan === 'object') s.niftyPlan = b.niftyPlan;
   // Appearance (theme mode and colour), so it follows you across devices
-  if (b.ui && typeof b.ui === 'object') s.ui = { mode: ['auto', 'light', 'dark'].includes(b.ui.mode) ? b.ui.mode : 'auto', accent: /^[a-z]{3,12}$/.test(b.ui.accent || '') ? b.ui.accent : 'emerald' };
+  if (b.ui && typeof b.ui === 'object') s.ui = { mode: ['auto', 'light', 'dark'].includes(b.ui.mode) ? b.ui.mode : 'auto', accent: /^[a-z]{3,12}$/.test(b.ui.accent || '') ? b.ui.accent : 'emerald', custom: /^#[0-9a-f]{6}$/i.test(b.ui.custom || '') ? b.ui.custom.toLowerCase() : '#13b38c' };
   // Named personal ranking filters, per page (fund section, Indian stocks, US stocks), and which one each page uses by default
   const SCOPE = /^(fund:[a-z]+|stock:(in|us))$/;
   if (b.myFilters && typeof b.myFilters === 'object') {

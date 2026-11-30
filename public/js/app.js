@@ -235,7 +235,10 @@ function drawTools() {
       <a class="tool" href="${VR_TRACKER}" target="_blank" rel="noopener"><span class="te">🌍</span><span>Which international funds are open? ↗</span></a></div>
     <div class="tools-sec">Appearance</div>
     <div class="seg full" id="modeseg">${Object.entries(MODES).map(([k, l]) => `<button data-mode="${k}" class="${ui.mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-    <div class="swatches">${Object.entries(ACCENTS).map(([k, a]) => `<button class="swatch ${ui.accent === k ? 'on' : ''}" data-accent="${k}" title="${esc(a.label)}" style="--sw:${a.swatch}"><i></i><span>${esc(a.label)}</span></button>`).join('')}</div>
+    <div class="swatches">${Object.entries(ACCENTS).filter(([k]) => k !== 'custom').map(([k, a]) => `<button class="swatch ${ui.accent === k ? 'on' : ''}" data-accent="${k}" title="${esc(a.label)}" style="--sw:${a.swatch}"><i></i><span>${esc(a.label)}</span></button>`).join('')}</div>
+    <label class="swatch custom ${ui.accent === 'custom' ? 'on' : ''}" style="--sw:${ui.custom}" title="Pick any colour">
+      <i class="rainbow"><input type="color" id="customcol" value="${ui.custom}" aria-label="Pick any colour"></i>
+      <span><b>Custom colour</b><small>${ui.accent === 'custom' ? esc(ui.custom.toUpperCase()) : 'Pick any colour'}</small></span></label>
     <p class="note">Saved to your account, so it follows you to your other devices.</p>`;
   document.getElementById('toolsclose').onclick = closeDrawers;
   t.querySelectorAll('[data-t]').forEach((b) => { const a = acts[+b.dataset.t]; b.onclick = go(a[2], a[3]); });
@@ -245,6 +248,9 @@ function drawTools() {
   };
   t.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => setUi({ mode: b.dataset.mode })));
   t.querySelectorAll('[data-accent]').forEach((b) => (b.onclick = () => setUi({ accent: b.dataset.accent })));
+  const cc = t.querySelector('#customcol');
+  cc.oninput = () => applyTheme({ ...themeNow(), accent: 'custom', custom: cc.value }, { save: false }); // live preview while dragging
+  cc.onchange = () => setUi({ accent: 'custom', custom: cc.value });
 }
 
 // ---------------------------------------------------------------- home

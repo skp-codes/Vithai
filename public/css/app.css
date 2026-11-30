@@ -139,6 +139,12 @@ main { min-width: 0; padding: 26px calc(32px + var(--sar)) calc(64px + var(--sab
 .swatch { border: 1px solid var(--line); background: var(--canvas); border-radius: 12px; padding: 10px 6px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--ink); }
 .swatch i { width: 26px; height: 26px; border-radius: 50%; background: var(--sw); box-shadow: inset 0 0 0 3px rgba(255,255,255,.35); }
 .swatch.on { border-color: var(--sw); box-shadow: 0 0 0 2px var(--sw); }
+.swatch.custom { flex-direction: row; justify-content: flex-start; gap: 12px; padding: 10px 12px; cursor: pointer; }
+.swatch.custom span { display: flex; flex-direction: column; text-align: left; }
+.swatch.custom small { font-weight: 500; color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.swatch i.rainbow { width: 34px; height: 34px; position: relative; overflow: hidden; background: conic-gradient(#f43f5e, #f97316, #facc15, #22c55e, #0ea5e9, #8b5cf6, #f43f5e); }
+.swatch.custom.on i.rainbow { background: var(--sw); }
+.swatch i.rainbow input { position: absolute; inset: -8px; width: calc(100% + 16px); height: calc(100% + 16px); opacity: 0; cursor: pointer; border: 0; padding: 0; }
 .shell.nav-open .scrim, .shell.tools-open .scrim { display: block; position: fixed; inset: 0; background: rgba(5, 10, 20, .55); backdrop-filter: blur(2px); z-index: 35; animation: fade .15s; }
 .shell.tools-open .scrim { z-index: 55; }
 

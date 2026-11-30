@@ -169,6 +169,6 @@ Save named sets of filters and metrics ("Save as new filter…" on any ranking p
 
 - **☰ Menu** opens the side menu (Home, Plan, Research, Settings). On a computer it collapses to a slim icon rail and remembers your choice; on a phone it slides in over the page.
 - **Home** shows a greeting, this month's progress, portfolio value and gain, progress by section and target vs actual allocation, with quick-action chips.
-- **Quick actions** (⚡, top right) has shortcuts (record purchases, add a Nifty 50 stock, export, compare funds, load data, change allocation, open international funds) and **Appearance**: Auto / Light / Dark and six colours (Vithai green, Violet, Ocean blue, Saffron, Rose, Graphite). Your choice is saved to your account.
+- **Quick actions** (⚡, top right) has shortcuts (record purchases, add a Nifty 50 stock, export, compare funds, load data, change allocation, open international funds) and **Appearance**: Auto / Light / Dark, six preset colours (Vithai green, Violet, Ocean blue, Saffron, Rose, Graphite) or **Custom colour** (any colour; Vithai derives readable shades for text, buttons, the menu and dark backgrounds). Your choice is saved to your account.
 - **Install on your phone:** open Vithai in Chrome, menu ⋮ → *Add to Home screen* (iPhone Safari: Share → *Add to Home Screen*). It appears as **Vithai** with its own icon and opens full screen.
 
