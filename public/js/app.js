@@ -5,11 +5,11 @@ import { renderStocks, usPriceLookup } from './stocks.js'; // eslint-disable-lin
 import { renderPlan, recordModal } from './plan.js';
 import { metricPicker, guessGroup } from './picker.js';
 import { ACCENTS, MODES, applyTheme, themeNow } from './theme.js';
-import { renderHistory, captureRankHistory, stockSnapshot, ttOverrides, rebuildFundHistory } from './rankhistory.js';
+import { renderHistory, captureRankHistory, ttOverrides, syncFromArchives } from './rankhistory.js';
 import { fundScope, stockScope, filtersFor, filterById, defaultIdFor, viewIdFor, setViewing, filterBarHTML, filterActionsHTML, wireFilterBar, nameModal, patchFilters, patchDefault, newFilterId, migrateLegacy, filterName } from './filters.js';
 import { nameKey, cleanName } from './names.js';
 import { guessDir } from './stocks.js';
-import { KINDS, readExport, mergeParts, toDataset, uploadDataset, loadDataset, clearDatasetCache, mfFactsRows, niftyPricesFrom, saveMfFacts, autoMap, keyFieldsFor, defaultLabel, getColumnMap, saveColumnMap, withObjects } from './tickertape.js';
+import { KINDS, readExport, mergeParts, toDataset, uploadDataset, loadDataset, clearDatasetCache, mfFactsRows, niftyPricesFrom, saveMfFacts, autoMap, keyFieldsFor, defaultLabel, getColumnMap, saveColumnMap, withObjects, uploadArchive } from './tickertape.js';
 
 const S = { me: null, settings: null, funds: [], meta: {}, nifty: [], route: 'setup', fundsTab: 'largecap', loaded: false };
 const app = document.getElementById('app');
@@ -1095,33 +1095,46 @@ async function renderData(main) {
     const done = [];
     if (old) {
       try {
-        const snaps = [];
+        // kept for the whole household; everyone's Rank history is ranked from it with their own filter
+        const sent = [];
         for (const [kind, pl] of Object.entries(plans)) {
           const mapping = pl.read();
           if (!mapping.keys.name) throw new Error(`${KINDS[kind]}: choose which column holds the name.`);
           mapping.renames = Object.fromEntries(pl.merged.columns.map((c) => [c, mapping.renames[c] || defaultLabel(kind, c)]));
+          msg.textContent = `Saving ${KINDS[kind]} for ${monthLabel(oldMonth)}…`;
           const merged = mergeParts(pl.group, [mapping.keys.name, mapping.keys.ticker || mapping.keys.subCategory]);
           const ds = withObjects(toDataset(kind, merged, pl.group.map((f) => f.name), mapping)); ds.meta = {};
           if (kind === 'mf') {
             // fund returns/risk come from that month's NAV figures (refresh script); this export adds that month's costs and Tickertape columns
             const tt = ttOverrides(histCtx(), ds, merged, mapping);
-            const r = await rebuildFundHistory(histCtx(), { only: [oldMonth], tt: { [oldMonth]: tt } });
-            done.push(r.saved ? `${KINDS[kind]}: fund rankings for ${monthLabel(oldMonth)} rebuilt for ${r.saved} section${r.saved > 1 ? 's' : ''}, using this export's expense ratios, AUM and Tickertape columns (${Object.keys(tt).length} funds matched).`
-              : r.available ? `${KINDS[kind]}: ${monthLabel(oldMonth)} already has fund rankings saved at the time, or no month-end fund figures for it yet (the refresh script covers the last 12 months).`
-                : `${KINDS[kind]}: no month-end fund figures yet. Run the refresh script once (with the database update in place), then load this export again.`);
-            continue;
+            await uploadArchive('mf', oldMonth, tt, { old: true, rows: Object.keys(tt).length });
+            sent.push(['mf', Object.keys(tt).length]);
+          } else {
+            await uploadArchive(kind, oldMonth, ds, { old: true, rows: ds.rows.length });
+            sent.push([kind, ds.rows.length]);
           }
-          const snap = stockSnapshot(S, ds, kind, oldMonth, { backfilled: true, dataAsOf: '' });
-          if (!snap.rows.length) { done.push(`${KINDS[kind]}: nothing could be ranked; check the key fields.`); continue; }
-          snaps.push(snap);
-          done.push(`${KINDS[kind]}: top ${snap.rows.length} for ${monthLabel(oldMonth)} saved (ranked with ${snap.filterName}).`);
         }
-        if (snaps.length) await api('PUT', '/api/rank-history', { snapshots: snaps });
+        msg.textContent = 'Ranking…';
+        const r = await syncFromArchives(histCtx(), { only: [oldMonth] });
+        for (const [kind, n] of sent) {
+          if (kind === 'mf') {
+            const f = r.funds;
+            done.push(f?.saved ? `${KINDS[kind]}: fund rankings for ${monthLabel(oldMonth)} rebuilt for ${f.saved} section${f.saved > 1 ? 's' : ''}, using this export's expense ratios, AUM and Tickertape columns (${n} funds matched).`
+              : f?.available ? `${KINDS[kind]}: saved (${n} funds matched). ${monthLabel(oldMonth)} already has fund rankings saved at the time, or no month-end fund figures for it yet (the refresh script covers the last 12 months).`
+                : `${KINDS[kind]}: saved (${n} funds matched). There are no month-end fund figures yet: run the refresh script once, then open Rank history.`);
+          } else {
+            const st = r.stocks.find((x) => x.mkt === kind);
+            done.push(st?.rows ? `${KINDS[kind]}: ${num(n, 0)} rows saved for ${monthLabel(oldMonth)}; your top ${st.rows} ranked with ${st.filterName}.`
+              : `${KINDS[kind]}: ${num(n, 0)} rows saved for ${monthLabel(oldMonth)}, but your filter (${st?.filterName || 'default'}) couldn't score any of them: this export doesn't have the columns it scores on. Others in your household are ranked with their own filters.`);
+          }
+        }
+        done.push('Everyone in your household gets these months in their own Rank history, ranked with their own filter.');
         renderData(main);
         setTimeout(() => openModal(`<h3>Saved to Rank history</h3><ul>${done.map((d) => `<li>${esc(d)}</li>`).join('')}</ul><p class="note">Your current data hasn't changed.</p><div class="row" style="justify-content:flex-end"><button class="btn" data-close>Close</button><a class="btn primary" href="#/history" data-close>Open Rank history</a></div>`), 50);
       } catch (e) { msg.textContent = e.message; btn.disabled = false; }
       return;
     }
+    let mfLive = null;
     try {
       for (const [kind, pl] of Object.entries(plans)) {
         const mapping = pl.read();
@@ -1132,6 +1145,8 @@ async function renderData(main) {
         const merged = mergeParts(pl.group, [mapping.keys.name, mapping.keys.ticker || mapping.keys.subCategory]);
         const dataset = toDataset(kind, merged, pl.group.map((f) => f.name), mapping);
         await uploadDataset(dataset);
+        if (kind !== 'mf') uploadArchive(kind, thisMonth(), dataset, { rows: dataset.rows.length }).catch(() => {}); // kept for Rank history
+        else mfLive = { dataset, merged, mapping };
         await saveColumnMap(kind, { keys: mapping.keys, renames: Object.fromEntries(Object.entries(mapping.renames).filter(([c, l]) => l !== defaultLabel(kind, c))), excluded: mapping.excluded });
         clearDatasetCache(kind);
         const missing = keyFieldsFor(kind).filter((f) => !mapping.keys[f.id]).map((f) => f.label);
@@ -1149,6 +1164,7 @@ async function renderData(main) {
       }
       const f = await api('GET', '/api/funds');
       S.funds = f.funds.map(flattenFacts); S.meta = f.meta || {};
+      if (mfLive) try { const tt = ttOverrides(histCtx(), withObjects(mfLive.dataset), mfLive.merged, mfLive.mapping); uploadArchive('mf', thisMonth(), tt, { rows: Object.keys(tt).length }).catch(() => {}); } catch { /* not needed for today's rankings */ }
       await attachTickertape(true);
       captureRankHistory(histCtx(), ['mf', ...Object.keys(plans)]).catch(() => {});
       toast('Tickertape data loaded');

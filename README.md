@@ -181,7 +181,9 @@ Fund names are tidied everywhere (no "Direct Plan – Growth" or "(erstwhile …
 Vithai saves the current month's lists by itself whenever you use the app and after each data import; once a month ends its snapshot stays as it was. To add months from before this feature:
 
 - **Funds:** the refresh script also works out each fund's figures (returns, risk, age) as of each of the last 12 month-ends from its NAV history and stores them (`--history N` to change, `0` to turn off). **Rank history → Rebuild fund history** ranks those months with your current filter for every fund section. Costs (expense ratio, AUM) are today's unless you load that month's old Tickertape fund export (below), which also supplies its Tickertape columns. Funds that have since closed or merged can't appear, and months saved at the time are never overwritten.
-- **Stocks and fund costs:** load old exports on the Data page with **"These are older exports, for rank history only"** ticked (the default) and the month chosen. They're ranked with your current filter and don't touch your current data.
+- **Stocks and fund costs:** a household admin loads old exports on the Data page with **"These are older exports, for rank history only"** ticked (the default) and the month chosen. They don't touch the current data.
+
+Each month's data is kept for the whole household (KV keys `hh:<household>:hist:<mf|in|us>:<month>`): old exports, and a copy of every monthly import. When anyone opens Rank history, months they don't have yet are filled in from it, ranked with **their own** default filter and marked with **their own** picks; months made from an earlier upload are redone when the admin loads a newer one. Fund months with month-end figures and no snapshot are rebuilt automatically too. Snapshots saved live at the time are never changed. An admin's **remove** on a shared stock month deletes that month's data and the rankings everyone made from it.
 
 Needs the database updates in `migrations/0007_rank_history.sql` and `0008_fund_history.sql`: run `npm run db:migrate` (or `npx wrangler d1 migrations apply vithai --remote`) before deploying.
 

@@ -256,6 +256,22 @@ export async function uploadDataset(ds) {
   return data.metadata;
 }
 
+// Household archives for Rank history (see worker listArchives): a month's stock dataset, or a month's fund overrides
+export async function uploadArchive(kind, month, data, { old = false, rows = 0 } = {}) {
+  const { objects, meta, ...plain } = data; // eslint-disable-line no-unused-vars
+  const res = await fetch(`/api/archives/${kind}/${month}`, { method: 'PUT', body: await gzip(JSON.stringify(plain)), headers: { 'content-type': 'application/octet-stream', 'x-rows': String(rows), 'x-old': old ? '1' : '0' } });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(d.error || `Upload failed (${res.status})`);
+  return d.metadata;
+}
+export async function loadArchive(kind, month) {
+  const res = await fetch(`/api/archives/${kind}/${month}`);
+  if (!res.ok) throw new Error(`Could not load the ${month} data (${res.status})`);
+  const data = JSON.parse(await gunzip(await res.arrayBuffer()));
+  data.meta = JSON.parse(decodeURIComponent(res.headers.get('x-dataset-meta') || '%7B%7D'));
+  return kind === 'mf' ? data : withObjects(data);
+}
+
 export const getColumnMap = async (kind) => (await api('GET', `/api/colmaps/${kind}`)).map || {};
 export const saveColumnMap = (kind, map) => api('PUT', `/api/colmaps/${kind}`, map);
 

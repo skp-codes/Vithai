@@ -101,6 +101,13 @@ async function route(request, env, url) {
     if (!r) throw new HttpError(404, 'No fund figures for that month.');
     return json({ month, ...JSON.parse(r.data) });
   }
+  if (p === '/api/archives' && m === 'GET') return listArchives(env, me);
+  if (p.startsWith('/api/archives/')) {
+    const [kind, month] = p.slice(14).split('/');
+    if (m === 'GET') return getArchive(env, me, kind, month);
+    if (m === 'PUT') return putArchive(request, env, me, kind, month);
+    if (m === 'DELETE') return delArchive(env, me, kind, month);
+  }
   if (p === '/api/rank-history' && m === 'GET') return getRankHistory(env, me);
   if (p === '/api/rank-history' && m === 'PUT') return putRankHistory(request, env, me);
   if (p === '/api/rank-history' && m === 'DELETE') return delRankHistory(request, env, me);
@@ -618,6 +625,51 @@ async function putDataset(request, env, me, mkt) {
   return json({ ok: true, metadata });
 }
 
+// Monthly archives for Rank history, shared by the household: each month's stock exports (gzipped dataset)
+// and, for funds, that month's Tickertape costs/columns per fund. Every member ranks them with their own filter.
+function archiveKey(me, kind, month) {
+  if (!MARKETS.includes(kind) || !MONTH_RE.test(month || '')) throw new HttpError(400, 'Unknown archive.');
+  return `hh:${me.household_id}:hist:${kind}:${month}`;
+}
+async function listArchives(env, me) {
+  needKV(env);
+  const prefix = `hh:${me.household_id}:hist:`;
+  const out = Object.fromEntries(MARKETS.map((k) => [k, {}]));
+  let cursor;
+  do {
+    const r = await env.DATA.list({ prefix, cursor });
+    for (const k of r.keys) { const [kind, month] = k.name.slice(prefix.length).split(':'); if (out[kind]) out[kind][month] = k.metadata || {}; }
+    cursor = r.list_complete ? null : r.cursor;
+  } while (cursor);
+  return json({ archives: out });
+}
+async function getArchive(env, me, kind, month) {
+  needKV(env);
+  const { value, metadata } = await env.DATA.getWithMetadata(archiveKey(me, kind, month), { type: 'stream' });
+  if (!value) throw new HttpError(404, 'No archive for that month.');
+  return new Response(value, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-dataset-meta': encodeURIComponent(JSON.stringify(metadata || {})) } });
+}
+async function putArchive(request, env, me, kind, month) {
+  needKV(env);
+  if (me.role !== 'admin') throw new HttpError(403, 'Only household admins can load data.');
+  const key = archiveKey(me, kind, month);
+  const size = Number(request.headers.get('content-length') || 0);
+  if (size > 24 * 1024 * 1024) throw new HttpError(413, 'Archive too large (max 24 MB compressed).');
+  const metadata = { rows: num(request.headers.get('x-rows')), old: request.headers.get('x-old') === '1', uploadedAt: new Date().toISOString(), by: me.name, bytes: size };
+  await env.DATA.put(key, request.body, { metadata });
+  return json({ ok: true, metadata });
+}
+async function delArchive(env, me, kind, month) {
+  needKV(env);
+  if (me.role !== 'admin') throw new HttpError(403, 'Only household admins can remove household data.');
+  await env.DATA.delete(archiveKey(me, kind, month));
+  if (kind !== 'mf') { // and the rankings everyone in the household made from it
+    await env.DB.prepare(`DELETE FROM rank_history WHERE month = ? AND scope = ? AND json_extract(data, '$.backfilled') = 1
+      AND user_id IN (SELECT id FROM users WHERE household_id = ?)`).bind(month, `stock:${kind}`, me.household_id).run();
+  }
+  return json({ ok: true });
+}
+
 // Column mapping chosen at import (key fields, renames, excluded columns), reused next time
 async function getColmap(env, me, kind) {
   if (!MARKETS.includes(kind)) throw new HttpError(404, 'Unknown dataset.');
@@ -695,7 +747,7 @@ async function putRankHistory(request, env, me) {
   for (const x of list) {
     if (!MONTH_RE.test(x.month || '') || !RANK_SCOPE.test(x.scope || '')) throw new HttpError(400, 'Each snapshot needs a month (2026-11) and a screener.');
     const rows = (Array.isArray(x.rows) ? x.rows : []).slice(0, x.scope.startsWith('stock:') ? 50 : 10).map((r) => ({ id: str(r?.id, 120), name: str(r?.name, 200), ticker: str(r?.ticker, 40), key: str(r?.key, 300), score: num(r?.score) })).filter((r) => r.id);
-    const data = JSON.stringify({ filterId: str(x.filterId, 40) || 'vithai', filterName: str(x.filterName, 60) || 'Vithai default', dataAsOf: str(x.dataAsOf, 40), backfilled: !!x.backfilled, rebuilt: str(x.rebuilt, 10), pick: str(x.pick, 300), universe: num(x.universe), rows });
+    const data = JSON.stringify({ filterId: str(x.filterId, 40) || 'vithai', filterName: str(x.filterName, 60) || 'Vithai default', dataAsOf: str(x.dataAsOf, 40), backfilled: !!x.backfilled, rebuilt: str(x.rebuilt, 10), src: str(x.src, 40), pick: str(x.pick, 300), universe: num(x.universe), rows });
     stmts.push(env.DB.prepare(`INSERT INTO rank_history (user_id, month, scope, data, updated_at) VALUES (?, ?, ?, ?, datetime('now'))
       ON CONFLICT(user_id, month, scope) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`).bind(me.id, x.month, x.scope, data));
   }
