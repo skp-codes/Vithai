@@ -9,6 +9,10 @@
 //   VITHAI_URL=https://your-site INGEST_TOKEN=... node scripts/refresh.mjs
 //   node scripts/refresh.mjs --out data/snapshot.json      (no upload; for local dev)
 //   node scripts/refresh.mjs --limit 5                      (quick test: 5 schemes per slot)
+//   node scripts/refresh.mjs --history 24                   (month-end figures for the last 24 months; default 12, 0 = off)
+//
+//  5. Also works out the same figures as of each of the last N month-ends (from the same NAV history),
+//     so Rank history can rebuild past months' fund rankings.
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { parseHistory, computeMetrics, medianDaily, trackingError } from '../public/js/metrics.js';
@@ -17,6 +21,7 @@ const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 const OUT = opt('--out');
 const LIMIT = opt('--limit') ? Number(opt('--limit')) : Infinity;
+const HISTORY = opt('--history') !== undefined ? Math.max(0, Math.min(60, Number(opt('--history')) || 0)) : 12;
 const API = 'https://api.mfapi.in/mf';
 
 // Which AMFI categories feed each slot (mfapi uses two naming styles, so match both)
@@ -106,7 +111,31 @@ async function main() {
     if (hit) facts.push({ code: r.code, data: hit[1] });
   }
 
-  const payload = { generatedAt: new Date().toISOString(), schemes: rows, seedFacts: facts };
+  // Month-end figures for past months: cut each history at the month's last day and recompute
+  const HIST_KEYS = ['ret3m', 'ret6m', 'ret1y', 'cagr3', 'cagr5', 'cagr10', 'rolling3Avg', 'rolling3Min', 'sharpe', 'sortino', 'volatility', 'maxDrawdown', 'fromAth', 'ageYears', 'navDate'];
+  const history = [];
+  const now = new Date();
+  for (let k = 1; k <= HISTORY; k++) {
+    const y = now.getUTCFullYear(), mo = now.getUTCMonth() - k; // completed months only
+    const endMs = Date.UTC(y, mo + 1, 0, 23, 59, 59);
+    const month = new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 7);
+    const cut = (series) => { if (!series) return null; let i = series.length; while (i > 0 && series[i - 1][0] > endMs) i--; return series.slice(0, i); };
+    const funds = {};
+    let asOf = '';
+    for (const r of rows) {
+      const m = computeMetrics(cut(histories.get(r.code)));
+      if (!m) continue; // fund didn't exist yet (or too little history)
+      funds[r.code] = Object.fromEntries(HIST_KEYS.map((key) => [key, m[key] ?? null]));
+      if (m.navDate > asOf) asOf = m.navDate;
+    }
+    const gold = rows.filter((r) => r.slot === 'gold' && funds[r.code]);
+    const goldBench = medianDaily(gold.map((r) => cut(histories.get(r.code))));
+    for (const r of gold) funds[r.code].trackingError = trackingError(cut(histories.get(r.code)), goldBench);
+    history.push({ month, asOf, funds });
+  }
+  if (HISTORY) console.log(`Worked out month-end figures for ${history.length} past months (${history.map((h) => h.month).at(-1)} to ${history[0]?.month}).`);
+
+  const payload = { generatedAt: new Date().toISOString(), schemes: rows, seedFacts: facts, history };
   console.log(`Computed metrics for ${rows.length} schemes (${facts.length} with seed facts).`);
 
   if (OUT) {
@@ -125,6 +154,13 @@ async function main() {
     if (!res.ok) throw new Error(`Ingest failed: HTTP ${res.status} ${await res.text()}`);
     console.log(`  uploaded ${Math.min(i + 60, rows.length)}/${rows.length}`);
   }
+  for (const h of history) {
+    const res = await fetch(`${base.replace(/\/$/, '')}/api/admin/ingest-history`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(h),
+    });
+    if (!res.ok) { console.warn(`  month-end figures for ${h.month} not saved: HTTP ${res.status} ${await res.text()} (run the database update?)`); break; }
+  }
+  if (history.length) console.log(`  month-end figures uploaded for ${history.length} months`);
   console.log('Done.');
 }
 

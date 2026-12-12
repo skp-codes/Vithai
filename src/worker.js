@@ -64,6 +64,7 @@ async function route(request, env, url) {
   if (p === '/api/auth/login' && m === 'POST') return login(request, env);
   if (p === '/api/auth/logout' && m === 'POST') return logout(request, env);
   if (p === '/api/admin/ingest' && m === 'POST') return ingest(request, env);
+  if (p === '/api/admin/ingest-history' && m === 'POST') return ingestHistory(request, env);
 
   // signed in
   const me = await currentUser(request, env);
@@ -93,6 +94,13 @@ async function route(request, env, url) {
   if (p === '/api/transactions' && m === 'POST') return addTx(request, env, me);
   if (p.startsWith('/api/transactions/') && m === 'DELETE') return delTx(env, me, p.slice(18));
   if (p.startsWith('/api/transactions/') && m === 'PUT') return editTx(request, env, me, p.slice(18));
+  if (p === '/api/fund-history' && m === 'GET') return json({ months: (await env.DB.prepare("SELECT month, json_extract(data, '$.asOf') AS asOf, updated_at FROM fund_history ORDER BY month DESC").all()).results });
+  if (p.startsWith('/api/fund-history/') && m === 'GET') {
+    const month = p.slice(18);
+    const r = await env.DB.prepare('SELECT data FROM fund_history WHERE month = ?').bind(month).first();
+    if (!r) throw new HttpError(404, 'No fund figures for that month.');
+    return json({ month, ...JSON.parse(r.data) });
+  }
   if (p === '/api/rank-history' && m === 'GET') return getRankHistory(env, me);
   if (p === '/api/rank-history' && m === 'PUT') return putRankHistory(request, env, me);
   if (p === '/api/rank-history' && m === 'DELETE') return delRankHistory(request, env, me);
@@ -520,6 +528,26 @@ async function uploadTickertape(request, env, me) {
 
 // ---------------------------------------------------------------- data ingest (GitHub Action)
 // One SQL statement per request (json_each), to stay well inside D1's per-request query limits.
+// Month-end fund figures from scripts/refresh.mjs (one month per request)
+const HIST_KEYS = ['ret3m', 'ret6m', 'ret1y', 'cagr3', 'cagr5', 'cagr10', 'rolling3Avg', 'rolling3Min', 'sharpe', 'sortino', 'volatility', 'maxDrawdown', 'trackingError', 'fromAth', 'ageYears'];
+async function ingestHistory(request, env) {
+  const auth = request.headers.get('authorization') || '';
+  if (!env.INGEST_TOKEN || !safeEqual(auth, `Bearer ${env.INGEST_TOKEN}`)) throw new HttpError(401, 'Bad ingest token');
+  const b = await body(request);
+  if (!MONTH_RE.test(b.month || '')) throw new HttpError(400, 'Month must look like 2026-11.');
+  const funds = {};
+  for (const [code, m] of Object.entries(b.funds || {}).slice(0, 3000)) {
+    const o = {};
+    for (const k of HIST_KEYS) { const v = num(m?.[k]); if (v !== null) o[k] = v; }
+    o.navDate = str(m?.navDate, 10);
+    funds[str(code, 20)] = o;
+  }
+  const data = JSON.stringify({ asOf: str(b.asOf, 10), funds });
+  await env.DB.prepare(`INSERT INTO fund_history (month, data, updated_at) VALUES (?, ?, datetime('now'))
+    ON CONFLICT(month) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`).bind(b.month, data).run();
+  return json({ ok: true, month: b.month, funds: Object.keys(funds).length });
+}
+
 async function ingest(request, env) {
   const auth = request.headers.get('authorization') || '';
   if (!env.INGEST_TOKEN || !safeEqual(auth, `Bearer ${env.INGEST_TOKEN}`)) throw new HttpError(401, 'Bad ingest token');
@@ -667,7 +695,7 @@ async function putRankHistory(request, env, me) {
   for (const x of list) {
     if (!MONTH_RE.test(x.month || '') || !RANK_SCOPE.test(x.scope || '')) throw new HttpError(400, 'Each snapshot needs a month (2026-11) and a screener.');
     const rows = (Array.isArray(x.rows) ? x.rows : []).slice(0, 10).map((r) => ({ id: str(r?.id, 120), name: str(r?.name, 200), ticker: str(r?.ticker, 40), key: str(r?.key, 300), score: num(r?.score) })).filter((r) => r.id);
-    const data = JSON.stringify({ filterId: str(x.filterId, 40) || 'vithai', filterName: str(x.filterName, 60) || 'Vithai default', dataAsOf: str(x.dataAsOf, 40), backfilled: !!x.backfilled, pick: str(x.pick, 300), universe: num(x.universe), rows });
+    const data = JSON.stringify({ filterId: str(x.filterId, 40) || 'vithai', filterName: str(x.filterName, 60) || 'Vithai default', dataAsOf: str(x.dataAsOf, 40), backfilled: !!x.backfilled, rebuilt: str(x.rebuilt, 10), pick: str(x.pick, 300), universe: num(x.universe), rows });
     stmts.push(env.DB.prepare(`INSERT INTO rank_history (user_id, month, scope, data, updated_at) VALUES (?, ?, ?, ?, datetime('now'))
       ON CONFLICT(user_id, month, scope) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`).bind(me.id, x.month, x.scope, data));
   }

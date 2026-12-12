@@ -5,7 +5,7 @@ import { renderStocks, usPriceLookup } from './stocks.js'; // eslint-disable-lin
 import { renderPlan, recordModal } from './plan.js';
 import { metricPicker, guessGroup } from './picker.js';
 import { ACCENTS, MODES, applyTheme, themeNow } from './theme.js';
-import { renderHistory, captureRankHistory, stockSnapshot } from './rankhistory.js';
+import { renderHistory, captureRankHistory, stockSnapshot, ttOverrides, rebuildFundHistory } from './rankhistory.js';
 import { fundScope, stockScope, filtersFor, filterById, defaultIdFor, viewIdFor, setViewing, filterBarHTML, filterActionsHTML, wireFilterBar, nameModal, patchFilters, patchDefault, newFilterId, migrateLegacy, filterName } from './filters.js';
 import { nameKey, cleanName } from './names.js';
 import { guessDir } from './stocks.js';
@@ -201,7 +201,7 @@ function renderPage() {
 
 const prevMonthOf = (m) => { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; };
 // For rank history snapshots (rankhistory.js)
-const histCtx = () => ({ S, FUND_SLOTS, SLOTS, rankedFor, chosenFund, mine: possessive(S.me.name) });
+const histCtx = () => ({ S, FUND_SLOTS, SLOTS, rankedFor, chosenFund, slotConfig, isExcluded, TT_METRICS: () => TT_METRICS, mine: possessive(S.me.name) });
 let historyCaptured = false;
 function captureHistorySoon() {
   if (historyCaptured) return;
@@ -1018,14 +1018,14 @@ async function renderData(main) {
     box.innerHTML = Object.entries(plans).map(([kind, pl]) => mappingSection(kind, pl)).join('') +
       `<div class="filterbox" style="margin-top:14px"><label class="toggle"><input type="checkbox" id="ttold" checked> These are older exports, for <b>Rank history</b> only</label>
         <span id="ttoldm" style="margin-left:10px">Month they're from: <input class="input" type="month" id="ttmonth" value="${prevMonthOf(thisMonth())}" max="${prevMonthOf(thisMonth())}" style="width:auto;display:inline-block;padding:5px 8px"></span>
-        <p class="note" id="ttoldnote" style="margin:6px 0 0"><b>Ticked:</b> nothing in your current data changes; Indian and US stock files are ranked with your current default filter and saved as that month's top 10 in Rank history. <b>Untick it to load this month's data into Vithai.</b></p></div>
+        <p class="note" id="ttoldnote" style="margin:6px 0 0"><b>Ticked:</b> nothing in your current data changes; files are ranked with your current default filter and saved as that month's top 10 in Rank history (a fund export supplies that month's costs and Tickertape columns). <b>Untick it to load this month's data into Vithai.</b></p></div>
       <div class="row" style="margin-top:14px"><button class="btn primary" id="ttload" style="flex:0 0 auto">Save to Rank history</button><span class="note" id="ttmsg"></span></div>`;
     for (const kind of Object.keys(plans)) wireSection(kind);
     document.getElementById('ttload').onclick = loadAll;
     document.getElementById('ttold').onchange = (e) => {
       document.getElementById('ttoldm').hidden = !e.target.checked;
       document.getElementById('ttoldnote').innerHTML = e.target.checked
-        ? "<b>Ticked:</b> nothing in your current data changes; Indian and US stock files are ranked with your current default filter and saved as that month's top 10 in Rank history. <b>Untick it to load this month's data into Vithai.</b>"
+        ? "<b>Ticked:</b> nothing in your current data changes; files are ranked with your current default filter and saved as that month's top 10 in Rank history (a fund export supplies that month's costs and Tickertape columns). <b>Untick it to load this month's data into Vithai.</b>"
         : '<b>Unticked:</b> these files replace your current data for each screener, as a normal monthly import.';
       document.getElementById('ttload').textContent = e.target.checked ? 'Save to Rank history' : 'Load into Vithai';
     };
@@ -1097,12 +1097,20 @@ async function renderData(main) {
       try {
         const snaps = [];
         for (const [kind, pl] of Object.entries(plans)) {
-          if (kind === 'mf') { done.push(`${KINDS[kind]}: skipped. Fund rankings can't be rebuilt for past months (they use that month's NAV history).`); continue; }
           const mapping = pl.read();
           if (!mapping.keys.name) throw new Error(`${KINDS[kind]}: choose which column holds the name.`);
           mapping.renames = Object.fromEntries(pl.merged.columns.map((c) => [c, mapping.renames[c] || defaultLabel(kind, c)]));
           const merged = mergeParts(pl.group, [mapping.keys.name, mapping.keys.ticker || mapping.keys.subCategory]);
           const ds = withObjects(toDataset(kind, merged, pl.group.map((f) => f.name), mapping)); ds.meta = {};
+          if (kind === 'mf') {
+            // fund returns/risk come from that month's NAV figures (refresh script); this export adds that month's costs and Tickertape columns
+            const tt = ttOverrides(histCtx(), ds, merged, mapping);
+            const r = await rebuildFundHistory(histCtx(), { only: [oldMonth], tt: { [oldMonth]: tt } });
+            done.push(r.saved ? `${KINDS[kind]}: fund rankings for ${monthLabel(oldMonth)} rebuilt for ${r.saved} section${r.saved > 1 ? 's' : ''}, using this export's expense ratios, AUM and Tickertape columns (${Object.keys(tt).length} funds matched).`
+              : r.available ? `${KINDS[kind]}: ${monthLabel(oldMonth)} already has fund rankings saved at the time, or no month-end fund figures for it yet (the refresh script covers the last 12 months).`
+                : `${KINDS[kind]}: no month-end fund figures yet. Run the refresh script once (with the database update in place), then load this export again.`);
+            continue;
+          }
           const snap = stockSnapshot(S, ds, kind, oldMonth, { backfilled: true, dataAsOf: '' });
           if (!snap.rows.length) { done.push(`${KINDS[kind]}: nothing could be ranked; check the key fields.`); continue; }
           snaps.push(snap);

@@ -3,7 +3,9 @@
 // Snapshots for the current month are refreshed as you use the app; once a month ends its snapshot stays as it was.
 // Older months can be added from old Tickertape exports on the Data page.
 import { api, esc, num, monthLabel, thisMonth, toast } from './util.js';
-import { loadDataset, companyKey } from './tickertape.js';
+import { loadDataset, companyKey, mfFactsRows } from './tickertape.js';
+import { rankFunds } from './ranking.js';
+import { nameKey, cleanName } from './names.js';
 import { stockRanking } from './stocks.js';
 import { defaultIdFor, filterName, fundScope, stockScope } from './filters.js';
 
@@ -53,6 +55,68 @@ export function captureRankHistory(ctx, kinds = ['mf', 'in', 'us']) {
   return running;
 }
 
+// ---------------------------------------------------------------- past fund rankings, rebuilt
+// The refresh script stores each past month's fund figures (returns, risk, age) worked out from NAV history.
+// Costs and Tickertape columns come from that month's old Tickertape export when you load one; otherwise
+// today's costs are used and Tickertape columns are left out.
+const NAV_KEYS = ['ret3m', 'ret6m', 'ret1y', 'cagr3', 'cagr5', 'cagr10', 'rolling3Avg', 'rolling3Min', 'sharpe', 'sortino', 'volatility', 'maxDrawdown', 'trackingError', 'fromAth', 'ageYears'];
+const FACT_KEYS = ['expenseRatio', 'aum', 'exitLoad', 'alpha', 'peRatio', 'ytm'];
+
+// From an old Tickertape fund export: { code: { expenseRatio, aum, ..., 'tt:<col>': value } } for Vithai's funds
+export function ttOverrides(ctx, ds, merged, mapping) {
+  const facts = new Map(mfFactsRows(merged, mapping).map((r) => [nameKey(r.name), r.facts]));
+  const nameCol = ds.keys?.name;
+  const numCols = ds.columns.filter((c) => c.type === 'num' && c.label !== nameCol).map((c) => c.label);
+  const byName = new Map();
+  for (const o of ds.objects) { const n = o[nameCol]; if (n && !/\(/.test(String(n))) byName.set(nameKey(n), o); }
+  const out = {};
+  for (const f of ctx.S.funds) {
+    const k = nameKey(cleanName(f.name)), o = byName.get(k), fa = facts.get(k);
+    if (!o && !fa) continue;
+    const x = {};
+    if (fa) for (const key of FACT_KEYS) if (fa[key] !== null && fa[key] !== undefined) x[key] = fa[key];
+    for (const c of numCols) { let v = o ? o[c] : null; v = typeof v === 'number' && isFinite(v) ? v : null; if (v === 0 && ctx.TT_METRICS()[`tt:${c}`]?.dir === 'asc') v = null; x[`tt:${c}`] = v; }
+    out[f.code] = x;
+  }
+  return out;
+}
+
+export function fundSnapshotAsOf(ctx, slot, month, hist, tt = null) {
+  const { S } = ctx, scope = fundScope(slot), id = defaultIdFor(S, scope);
+  const cfg = ctx.slotConfig(slot, id);
+  const rows = S.funds.filter((f) => f.slot === slot && hist.funds[f.code]).map((f) => {
+    const o = { ...f };
+    for (const k of NAV_KEYS) o[k] = hist.funds[f.code][k] ?? null;
+    for (const k of Object.keys(o)) if (k.startsWith('tt:')) o[k] = null; // today's Tickertape columns don't apply to a past month
+    if (tt?.[f.code]) Object.assign(o, tt[f.code]);
+    return o;
+  });
+  const eligible = rows.filter((f) => !ctx.isExcluded(f) && (f.ageYears ?? 0) >= cfg.minAge
+    && (!cfg.sub.length || cfg.sub.some((x) => f.category.toLowerCase().includes(x.toLowerCase()))));
+  const ranked = rankFunds(eligible, cfg.criteria, ctx.TT_METRICS());
+  return { month, scope, filterId: id, filterName: filterName(S, scope, id), dataAsOf: hist.asOf || '', universe: eligible.length, backfilled: true, rebuilt: tt ? 'export' : 'nav', pick: '',
+    rows: ranked.filter((f) => f.score !== null).slice(0, 10).map((f) => ({ id: String(f.code), name: shortFund(f.name), score: f.score })) };
+}
+
+// Rebuild fund rankings for past months that have no snapshot taken at the time.
+// only = [months] to limit; tt = { month: overrides } from old exports (always used, even over an earlier rebuild).
+export async function rebuildFundHistory(ctx, { only = null, tt = {} } = {}) {
+  const [{ months }, { snapshots }] = await Promise.all([api('GET', '/api/fund-history'), api('GET', '/api/rank-history')]);
+  const live = new Set(snapshots.filter((x) => x.scope.startsWith('fund:') && !x.backfilled).map((x) => `${x.month}|${x.scope}`));
+  const todo = months.map((m) => m.month).filter((m) => m < thisMonth() && (!only || only.includes(m)));
+  const out = [];
+  for (const month of todo) {
+    const hist = await api('GET', `/api/fund-history/${month}`);
+    for (const slot of ctx.FUND_SLOTS) {
+      if (live.has(`${month}|${fundScope(slot)}`)) continue; // keep what was saved at the time
+      const snap = fundSnapshotAsOf(ctx, slot, month, hist, tt[month] || null);
+      if (snap.rows.length) out.push(snap);
+    }
+  }
+  for (let i = 0; i < out.length; i += 20) await api('PUT', '/api/rank-history', { snapshots: out.slice(i, i + 20) });
+  return { months: [...new Set(out.map((x) => x.month))], saved: out.length, available: months.length };
+}
+
 // ---------------------------------------------------------------- the page
 let state = { scope: null, months: 6 };
 
@@ -61,7 +125,8 @@ export async function renderHistory(main, ctx) {
   const scopes = [...ctx.FUND_SLOTS.map((k) => [fundScope(k), `${ctx.SLOTS[k].short || ctx.SLOTS[k].label}`, 'fund']), [stockScope('in'), 'Indian stocks', 'in'], [stockScope('us'), 'US stocks', 'us']];
   main.innerHTML = '<div class="boot" style="height:200px">Loading rank history…</div>';
   try { await captureRankHistory(ctx); } catch { /* show what we have */ }
-  const [{ snapshots }, { transactions }] = await Promise.all([api('GET', '/api/rank-history'), api('GET', '/api/transactions')]);
+  const [{ snapshots }, { transactions }, fh] = await Promise.all([api('GET', '/api/rank-history'), api('GET', '/api/transactions'), api('GET', '/api/fund-history').catch(() => ({ months: [] }))]);
+  const fundMonths = (fh.months || []).filter((m) => m.month < thisMonth());
   const byScope = (sc) => snapshots.filter((x) => x.scope === sc).sort((a, b) => b.month.localeCompare(a.month));
   if (!state.scope || !scopes.some(([sc]) => sc === state.scope)) state.scope = (scopes.find(([sc]) => byScope(sc).length) || scopes[0])[0];
   const [, label, kind] = scopes.find(([sc]) => sc === state.scope);
@@ -115,10 +180,10 @@ export async function renderHistory(main, ctx) {
       </div>` : ''}
       ${filters.length > 1 ? `<p class="note warn">Different filters were used across these months (${filters.map(esc).join(', ')}), so the rankings aren't exactly like for like.</p>` : ''}
       <div class="card" style="padding:0;overflow:hidden"><div class="tablewrap rh-wrap" style="border:0;border-radius:0"><table class="t rh">
-        <thead><tr><th class="rh-rank">#</th>${list.map((s) => `<th><div class="rh-mh"><b>${esc(shortMonth(s.month))}</b>${s.month === thisMonth() ? ' <span class="badge good">now</span>' : ''}${s.backfilled ? ' <span class="badge gold" title="Added from an old export, ranked with today\'s filter">old export</span>' : ''}</div>
+        <thead><tr><th class="rh-rank">#</th>${list.map((s) => `<th><div class="rh-mh"><b>${esc(shortMonth(s.month))}</b>${s.month === thisMonth() ? ' <span class="badge good">now</span>' : ''}${s.rebuilt === 'nav' ? ' <span class="badge gold" title="Rebuilt from NAV history with today\'s filter; costs (expense ratio, AUM) are today\'s and Tickertape columns are left out">rebuilt</span>' : s.rebuilt === 'export' ? ' <span class="badge gold" title="Rebuilt from NAV history plus that month\'s Tickertape export, with today\'s filter">rebuilt + export</span>' : s.backfilled ? ' <span class="badge gold" title="Added from an old export, ranked with today\'s filter">old export</span>' : ''}</div>
           <div class="rh-sub">${s.filterId === 'vithai' ? 'Vithai default' : `★ ${esc(s.filterName)}`}${s.dataAsOf ? ` · data ${esc(new Date(s.dataAsOf).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }))}` : ''}</div>
           ${s.backfilled ? `<button class="linkbtn rh-del" data-del="${esc(s.month)}">remove</button>` : ''}</th>`).join('')}</tr></thead>
-        <tbody>${Array.from({ length: 10 }, (_, i) => `<tr><td class="rh-rank">${i + 1}</td>${list.map((s, j) => {
+        <tbody>${Array.from({ length: Math.max(1, ...list.map((x) => x.rows.length)) }, (_, i) => `<tr><td class="rh-rank">${i + 1}</td>${list.map((s, j) => {
           const r = s.rows[i];
           if (!r) return '<td></td>';
           const was = rankIn(list[j + 1], r.id);
@@ -130,8 +195,10 @@ export async function renderHistory(main, ctx) {
       <p class="note">Score out of 100 · ▲▼ places moved since the month before · <b>new</b> entered the top 10 · click a name to follow it across months.
         ${kind === 'fund' ? '★ is the fund in your plan or bought that month (or the top pick then if you had no plan).' : kind === 'in' ? '★ is a stock you bought that month in your Nifty 50 plan.' : '★ is a stock in your US basket or bought that month.'}</p>`
     : `<div class="card"><h3>No history for ${esc(label)} yet</h3><p class="sub">Vithai saves this month's top 10 for every screener whenever you use the app${kind === 'fund' ? '' : ' after your data is loaded'}, and keeps each month once it ends. Come back after your next monthly import to compare.</p></div>`}
-    <div class="card"><h3>Earlier months</h3><p class="sub">History starts from when this feature was added. If you kept older Tickertape exports for Indian or US stocks, you can add those months: on the <a href="#/data">Data</a> page tick <b>"These are older exports, for rank history only"</b>, choose the month, and load the files as usual. They're ranked with your current filter and don't replace your current data. Fund rankings can't be rebuilt for past months, because they use that month's NAV history.</p>
-      <div class="row tight"><a class="btn" href="#/data">Add an older month</a><button class="btn ghost" id="rhnow">Update this month now</button></div></div>`;
+    <div class="card"><h3>Earlier months</h3>
+      <p class="sub"><b>Funds:</b> ${fundMonths.length ? `month-end fund figures are available for ${fundMonths.length} past months (${esc(shortMonth(fundMonths.at(-1).month))} to ${esc(shortMonth(fundMonths[0].month))}). <b>Rebuild fund history</b> ranks each of those months with your current filter for every fund section. Returns and risk are worked out from each fund's NAV history up to that month's end; costs (expense ratio, AUM) are today's unless you load that month's Tickertape fund export as below. Funds that have since closed or merged can't appear. Months saved at the time are never overwritten.` : 'past months appear here after the refresh script next runs (it now also works out month-end figures for the last 12 months) and the database update is in place.'}</p>
+      <p class="sub"><b>Stocks, and fund costs:</b> if you kept older Tickertape exports, on the <a href="#/data">Data</a> page tick <b>"These are older exports, for rank history only"</b>, choose the month, and load the files as usual. Indian and US stocks are ranked with your current filter; a fund export supplies that month's expense ratios, AUM and Tickertape columns. Your current data isn't changed.</p>
+      <div class="row tight" style="flex-wrap:wrap">${fundMonths.length ? '<button class="btn primary" id="rhrebuild">Rebuild fund history</button>' : ''}<a class="btn" href="#/data">Add an older month</a><button class="btn ghost" id="rhnow">Update this month now</button></div></div>`;
 
   main.querySelectorAll('[data-sc]').forEach((b) => (b.onclick = () => { state.scope = b.dataset.sc; renderHistory(main, ctx); }));
   main.querySelector('#rhmonths').onchange = (e) => { state.months = +e.target.value; renderHistory(main, ctx); };
@@ -142,5 +209,14 @@ export async function renderHistory(main, ctx) {
     if (!confirm(`Remove the ${monthLabel(b.dataset.del)} snapshot for ${label}?`)) return;
     await api('DELETE', '/api/rank-history', { month: b.dataset.del, scope: state.scope }); toast('Removed'); renderHistory(main, ctx);
   }));
+  main.querySelector('#rhrebuild')?.addEventListener('click', async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Rebuilding…';
+    try {
+      const r = await rebuildFundHistory(ctx);
+      toast(r.saved ? `Rebuilt ${r.months.length} month${r.months.length > 1 ? 's' : ''} of fund rankings` : 'Nothing to rebuild: every month already has a snapshot from the time');
+      if (r.saved && !state.scope.startsWith('fund:')) state.scope = `fund:${ctx.FUND_SLOTS[0]}`;
+    } catch (err) { toast(err.message); }
+    renderHistory(main, ctx);
+  });
   main.querySelector('#rhnow').onclick = async () => { const n = await captureRankHistory(ctx); toast(n ? `Updated ${n} screener${n > 1 ? 's' : ''}` : 'Already up to date'); renderHistory(main, ctx); };
 }
