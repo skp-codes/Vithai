@@ -1,5 +1,22 @@
 // Small helpers shared by the Vithai front-end.
 
+import { tidyFundName } from './names.js';
+
+// Fund names arrive as AMCs publish them (some in capitals, some with "(erstwhile …)"); tidy them once, here,
+// so every screen shows the same clean name. Stocks are left alone.
+const FUND_SLOT_SET = new Set(['largecap', 'midsmall', 'debt', 'international', 'gold']);
+function tidyNames(d) {
+  if (!d || typeof d !== 'object') return d;
+  const fix = (x) => { if (x && FUND_SLOT_SET.has(x.slot) && x.assetName) x.assetName = tidyFundName(x.assetName); };
+  if (Array.isArray(d.transactions)) d.transactions.forEach(fix);
+  for (const p of [d.plan, d.previous]) p?.lines?.forEach(fix);
+  if (Array.isArray(d.plans)) d.plans.forEach((p) => p?.lines?.forEach(fix));
+  if (Array.isArray(d.funds)) d.funds.forEach((f) => { if (f?.name) f.name = tidyFundName(f.name); });
+  if (Array.isArray(d.snapshots)) d.snapshots.forEach((x) => { if (String(x.scope).startsWith('fund:')) x.rows?.forEach((r) => { r.name = tidyFundName(r.name); }); });
+  if (d.transaction) fix(d.transaction);
+  return d;
+}
+
 export async function api(method, path, body) {
   const res = await fetch(path, {
     method,
@@ -14,7 +31,7 @@ export async function api(method, path, body) {
     err.status = res.status;
     throw err;
   }
-  return data;
+  return tidyNames(data);
 }
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };

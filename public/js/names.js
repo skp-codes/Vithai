@@ -28,3 +28,27 @@ export function cleanName(name) {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+// Tidy a fund name for display: drop the plan suffix and "(erstwhile …)" notes, and turn ALL-CAPS names
+// (as some AMCs publish them, e.g. "BANDHAN LARGE CAP FUND") into normal capitalisation.
+const ACRONYMS = Object.fromEntries(['HDFC', 'ICICI', 'SBI', 'UTI', 'DSP', 'IDFC', 'IDBI', 'LIC', 'PGIM', 'HSBC', 'JM', 'ITI', 'ETF', 'ETFs', 'FoF', 'FoFs', 'PSU', 'AMC',
+  'US', 'USA', 'NASDAQ', 'S&P', 'ESG', 'MNC', 'IT', 'BSE', 'NSE', 'CPSE', 'NV20', 'TRI', 'BNP', 'UK', 'MSCI', 'REIT', 'InvIT', 'FTSE', 'NYSE', 'SDL', 'AI', 'EV', 'II', 'III', 'NJ', 'WOC', 'LIC']
+  .map((a) => [a.toUpperCase(), a]));
+const SMALL = new Set(['of', 'and', 'the', 'in', 'on', 'for', 'to', 'a', 'an']);
+const titleWord = (w, first) => w.split(/([-/&])/).map((p) => {
+  if (!/[a-z]/i.test(p)) return p;
+  const up = p.toUpperCase();
+  if (ACRONYMS[up]) return ACRONYMS[up];
+  const lo = p.toLowerCase();
+  return !first && SMALL.has(lo) ? lo : lo.charAt(0).toUpperCase() + lo.slice(1);
+}).join('');
+export function tidyFundName(name) {
+  let s = cleanName(name)
+    .replace(/\s*\(\s*(erstwhile|formerly|earlier|previously)\b[^)]*\)?/gi, '')
+    .replace(/\s*[-–]\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const letters = s.replace(/[^a-z]/gi, '');
+  if (letters.length > 6 && letters.replace(/[^A-Z]/g, '').length / letters.length > 0.8) s = s.split(' ').map((w, i) => titleWord(w, i === 0)).join(' ');
+  return s;
+}

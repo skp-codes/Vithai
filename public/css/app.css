@@ -455,3 +455,10 @@ table.rh thead .rh-rank { z-index: 4; }
 .rh-names { margin-top: 8px; }
 .rh-names .chip { cursor: pointer; padding: 3px 10px; }
 @media (max-width: 760px) { .rh-sum { grid-template-columns: minmax(0, 1fr); } table.rh th { min-width: 150px; width: 150px; } }
+
+table.rh.compact td { padding: 3px 8px; }
+table.rh.compact .rh-cell { min-height: 0; padding: 5px 9px; display: flex; align-items: center; gap: 8px; }
+table.rh.compact .rh-cell .rh-n { -webkit-line-clamp: 1; flex: 1; min-width: 0; padding-right: 10px; }
+table.rh.compact .rh-cell .rh-m { margin: 0; flex: 0 0 auto; }
+table.rh.compact .rh-cell .star { top: 50%; transform: translateY(-50%); right: 4px; }
+table.rh.compact .rh-cell.pick .rh-m { margin-right: 12px; }

@@ -5,17 +5,18 @@
 import { api, esc, num, monthLabel, thisMonth, toast } from './util.js';
 import { loadDataset, companyKey, mfFactsRows } from './tickertape.js';
 import { rankFunds } from './ranking.js';
-import { nameKey, cleanName } from './names.js';
+import { nameKey, cleanName, tidyFundName } from './names.js';
 import { stockRanking } from './stocks.js';
 import { defaultIdFor, filterName, fundScope, stockScope } from './filters.js';
 
-export const shortFund = (n) => String(n || '').replace(/\s*[-–]\s*(direct|regular)\b.*$/i, '').replace(/\s*\((direct|regular)[^)]*\)/i, '').replace(/\s+(plan|option)\s*[-–]?\s*growth$/i, '').trim();
+export const shortFund = (n) => tidyFundName(String(n || '').replace(/\s*\((direct|regular)[^)]*\)/i, '').replace(/\s+(plan|option)\s*[-–]?\s*growth$/i, ''));
 const shortMonth = (m) => `${monthLabel(m).slice(0, 3)} ${m.slice(0, 4)}`;
 
+export const STOCK_TOP = 50; // stocks keep their top 50 each month; funds their top 10
 export function stockSnapshot(S, ds, mkt, month, extra = {}) {
   const scope = stockScope(mkt), id = defaultIdFor(S, scope);
   const r = stockRanking(S, ds, mkt, id);
-  const rows = r.ranked.filter((o) => o.score !== null).slice(0, 10).map((o) => ({
+  const rows = r.ranked.filter((o) => o.score !== null).slice(0, STOCK_TOP).map((o) => ({
     id: String((r.tickerCol && o[r.tickerCol]) || o[r.nameCol]), name: String(o[r.nameCol] ?? ''), ticker: r.tickerCol ? String(o[r.tickerCol] ?? '') : '', key: o.__key, score: o.score,
   }));
   return { month, scope, filterId: id, filterName: filterName(S, scope, id), dataAsOf: String(ds.meta?.uploadedAt || ds.builtAt || '').slice(0, 10), universe: r.universe,
@@ -118,7 +119,7 @@ export async function rebuildFundHistory(ctx, { only = null, tt = {} } = {}) {
 }
 
 // ---------------------------------------------------------------- the page
-let state = { scope: null, months: 6 };
+let state = { scope: null, months: 6, top: 50 };
 
 export async function renderHistory(main, ctx) {
   const { S } = ctx;
@@ -130,7 +131,8 @@ export async function renderHistory(main, ctx) {
   const byScope = (sc) => snapshots.filter((x) => x.scope === sc).sort((a, b) => b.month.localeCompare(a.month));
   if (!state.scope || !scopes.some(([sc]) => sc === state.scope)) state.scope = (scopes.find(([sc]) => byScope(sc).length) || scopes[0])[0];
   const [, label, kind] = scopes.find(([sc]) => sc === state.scope);
-  const list = byScope(state.scope).slice(0, state.months);
+  const N = kind === 'fund' ? 10 : state.top;
+  const list = byScope(state.scope).slice(0, state.months).map((x) => ({ ...x, rows: x.rows.slice(0, N), allRows: x.rows }));
   const months = list.map((x) => x.month);
   // what you actually chose / bought each month
   const plans = Object.fromEntries(await Promise.all((kind === 'fund' ? months : []).map(async (m) => [m, (await api('GET', `/api/plans/${m}`).catch(() => ({}))).plan])));
@@ -151,14 +153,18 @@ export async function renderHistory(main, ctx) {
   };
   const isPick = (p, r) => (p.ids && (p.ids.has(r.id) || p.ids.has(r.ticker))) || (p.names && p.names.has(companyKey(r.name))) || (p.keys && p.keys.has(r.key));
   const picks = list.map(pickSet);
-  const rankIn = (snap, id) => { const i = snap?.rows.findIndex((r) => r.id === id); return i >= 0 ? i + 1 : null; };
+  const rankIn = (snap, id) => { const i = snap?.allRows.findIndex((r) => r.id === id); return i >= 0 ? i + 1 : null; }; // vs last month's full list
 
   // summary
   const latest = list[0], prev = list[1];
   const inAll = list.length > 1 ? latest.rows.filter((r) => list.every((s) => s.rows.some((x) => x.id === r.id))) : [];
-  const newIn = prev ? latest.rows.filter((r) => !prev.rows.some((x) => x.id === r.id)) : [];
-  const dropped = prev ? prev.rows.filter((r) => !latest.rows.some((x) => x.id === r.id)) : [];
+  // compare only as deep as both months go (older months may have kept fewer entries)
+  const depth = prev ? Math.min(N, prev.allRows.length, latest.allRows.length) : 0;
+  const newIn = prev ? latest.rows.slice(0, depth).filter((r) => !prev.allRows.some((x) => x.id === r.id)) : [];
+  const dropped = prev ? prev.rows.slice(0, depth).filter((r) => !latest.allRows.some((x) => x.id === r.id)) : [];
   const filters = [...new Set(list.map((s) => s.filterName))];
+  const chips = (rows, link = true) => `${rows.slice(0, 16).map((r) => `<span class="chip" ${link ? `data-hl="${esc(r.id)}"` : ''}>${esc(r.name)}</span>`).join('')}${rows.length > 16 ? `<span class="muted"> +${rows.length - 16} more</span>` : ''}`;
+  const short10 = kind !== 'fund' && N > 10 && list.some((x) => x.allRows.length > 0 && x.allRows.length <= 10);
   const pickOutside = (snap, p) => {
     if (kind !== 'fund') return '';
     const id = [...p.ids][0];
@@ -168,18 +174,20 @@ export async function renderHistory(main, ctx) {
   };
 
   main.innerHTML = `
-    <div class="page-head"><div><h2>${esc(ctx.mine)} rank history</h2><p>Each screener's top 10, month by month, ranked by your default filter for that page (or Vithai's default when you haven't set one). ★ marks what you picked or bought that month.</p></div></div>
+    <div class="page-head"><div><h2>${esc(ctx.mine)} rank history</h2><p>Each screener's top picks month by month (top 10 funds, top 50 stocks), ranked by your default filter for that page (or Vithai's default when you haven't set one). ★ marks what you picked or bought that month.</p></div></div>
     <div class="toolbar"><div class="seg" id="rhscope">${scopes.map(([sc, l]) => `<button data-sc="${sc}" class="${sc === state.scope ? 'on' : ''}">${esc(l)}${byScope(sc).length ? '' : ' <span class="muted">·</span>'}</button>`).join('')}</div>
       <div class="grow"></div>
+      ${kind === 'fund' ? '' : `<label class="note">Top <select class="input" id="rhtop" style="width:auto;display:inline-block;padding:5px 8px">${[10, 25, 50].map((n) => `<option ${state.top === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`}
       <label class="note">Show <select class="input" id="rhmonths" style="width:auto;display:inline-block;padding:5px 8px">${[3, 6, 12, 24].map((n) => `<option ${state.months === n ? 'selected' : ''}>${n}</option>`).join('')}</select> months</label></div>
     ${list.length ? `
       ${list.length > 1 ? `<div class="hstats rh-sum">
-        <div class="hstat"><div class="k">🏅 Top 10 every month</div><div class="rh-names">${inAll.length ? inAll.map((r) => `<span class="chip" data-hl="${esc(r.id)}">${esc(r.name)}</span>`).join('') : '<span class="muted">None stayed in all ' + list.length + ' months</span>'}</div></div>
-        <div class="hstat"><div class="k">🆕 New since ${esc(shortMonth(prev.month))}</div><div class="rh-names">${newIn.length ? newIn.map((r) => `<span class="chip" data-hl="${esc(r.id)}">${esc(r.name)}</span>`).join('') : '<span class="muted">No changes</span>'}</div></div>
-        <div class="hstat"><div class="k">⬇️ Dropped out</div><div class="rh-names">${dropped.length ? dropped.map((r) => `<span class="chip">${esc(r.name)}</span>`).join('') : '<span class="muted">None</span>'}</div></div>
+        <div class="hstat"><div class="k">🏅 Top ${N} every month</div><div class="rh-names">${inAll.length ? chips(inAll) : '<span class="muted">None stayed in all ' + list.length + ' months</span>'}</div></div>
+        <div class="hstat"><div class="k">🆕 New since ${esc(shortMonth(prev.month))}</div><div class="rh-names">${newIn.length ? chips(newIn) : '<span class="muted">No changes</span>'}</div></div>
+        <div class="hstat"><div class="k">⬇️ Dropped out</div><div class="rh-names">${dropped.length ? chips(dropped, false) : '<span class="muted">None</span>'}</div></div>
       </div>` : ''}
+      ${short10 ? '<p class="note">Some earlier months only kept their top 10 (saved before stocks kept 50). Reload those months\' old exports on the Data page to fill in the top 50.</p>' : ''}
       ${filters.length > 1 ? `<p class="note warn">Different filters were used across these months (${filters.map(esc).join(', ')}), so the rankings aren't exactly like for like.</p>` : ''}
-      <div class="card" style="padding:0;overflow:hidden"><div class="tablewrap rh-wrap" style="border:0;border-radius:0"><table class="t rh">
+      <div class="card" style="padding:0;overflow:hidden"><div class="tablewrap rh-wrap" style="border:0;border-radius:0"><table class="t rh ${N > 10 ? 'compact' : ''}">
         <thead><tr><th class="rh-rank">#</th>${list.map((s) => `<th><div class="rh-mh"><b>${esc(shortMonth(s.month))}</b>${s.month === thisMonth() ? ' <span class="badge good">now</span>' : ''}${s.rebuilt === 'nav' ? ' <span class="badge gold" title="Rebuilt from NAV history with today\'s filter; costs (expense ratio, AUM) are today\'s and Tickertape columns are left out">rebuilt</span>' : s.rebuilt === 'export' ? ' <span class="badge gold" title="Rebuilt from NAV history plus that month\'s Tickertape export, with today\'s filter">rebuilt + export</span>' : s.backfilled ? ' <span class="badge gold" title="Added from an old export, ranked with today\'s filter">old export</span>' : ''}</div>
           <div class="rh-sub">${s.filterId === 'vithai' ? 'Vithai default' : `★ ${esc(s.filterName)}`}${s.dataAsOf ? ` · data ${esc(new Date(s.dataAsOf).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }))}` : ''}</div>
           ${s.backfilled ? `<button class="linkbtn rh-del" data-del="${esc(s.month)}">remove</button>` : ''}</th>`).join('')}</tr></thead>
@@ -187,7 +195,7 @@ export async function renderHistory(main, ctx) {
           const r = s.rows[i];
           if (!r) return '<td></td>';
           const was = rankIn(list[j + 1], r.id);
-          const mv = !list[j + 1] ? '' : was === null ? '<span class="mv new">new</span>' : was > i + 1 ? `<span class="mv up">▲${was - i - 1}</span>` : was < i + 1 ? `<span class="mv down">▼${i + 1 - was}</span>` : '<span class="mv same">=</span>';
+          const mv = !list[j + 1] ? '' : was === null && i + 1 > list[j + 1].allRows.length ? '' : was === null ? '<span class="mv new">new</span>' : was > i + 1 ? `<span class="mv up">▲${was - i - 1}</span>` : was < i + 1 ? `<span class="mv down">▼${i + 1 - was}</span>` : '<span class="mv same">=</span>';
           const pk = isPick(picks[j], r);
           return `<td><div class="rh-cell ${pk ? 'pick' : ''}" data-id="${esc(r.id)}" title="${esc(r.name)}${r.ticker ? ` (${esc(r.ticker)})` : ''}">${pk ? '<span class="star">★</span>' : ''}<span class="rh-n">${esc(r.name)}</span><span class="rh-m">${r.score !== null ? num(r.score, 1) : '–'} ${mv}</span></div></td>`;
         }).join('')}</tr>`).join('')}
@@ -201,6 +209,7 @@ export async function renderHistory(main, ctx) {
       <div class="row tight" style="flex-wrap:wrap">${fundMonths.length ? '<button class="btn primary" id="rhrebuild">Rebuild fund history</button>' : ''}<a class="btn" href="#/data">Add an older month</a><button class="btn ghost" id="rhnow">Update this month now</button></div></div>`;
 
   main.querySelectorAll('[data-sc]').forEach((b) => (b.onclick = () => { state.scope = b.dataset.sc; renderHistory(main, ctx); }));
+  main.querySelector('#rhtop')?.addEventListener('change', (e) => { state.top = +e.target.value; renderHistory(main, ctx); });
   main.querySelector('#rhmonths').onchange = (e) => { state.months = +e.target.value; renderHistory(main, ctx); };
   const hl = (id) => { const on = !main.querySelector(`.rh-cell.hl[data-id="${CSS.escape(id)}"]`); main.querySelectorAll('.rh-cell.hl').forEach((c) => c.classList.remove('hl')); if (on) main.querySelectorAll(`.rh-cell[data-id="${CSS.escape(id)}"]`).forEach((c) => c.classList.add('hl')); };
   main.querySelectorAll('.rh-cell').forEach((c) => (c.onclick = () => hl(c.dataset.id)));

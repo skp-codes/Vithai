@@ -694,7 +694,7 @@ async function putRankHistory(request, env, me) {
   const stmts = [];
   for (const x of list) {
     if (!MONTH_RE.test(x.month || '') || !RANK_SCOPE.test(x.scope || '')) throw new HttpError(400, 'Each snapshot needs a month (2026-11) and a screener.');
-    const rows = (Array.isArray(x.rows) ? x.rows : []).slice(0, 10).map((r) => ({ id: str(r?.id, 120), name: str(r?.name, 200), ticker: str(r?.ticker, 40), key: str(r?.key, 300), score: num(r?.score) })).filter((r) => r.id);
+    const rows = (Array.isArray(x.rows) ? x.rows : []).slice(0, x.scope.startsWith('stock:') ? 50 : 10).map((r) => ({ id: str(r?.id, 120), name: str(r?.name, 200), ticker: str(r?.ticker, 40), key: str(r?.key, 300), score: num(r?.score) })).filter((r) => r.id);
     const data = JSON.stringify({ filterId: str(x.filterId, 40) || 'vithai', filterName: str(x.filterName, 60) || 'Vithai default', dataAsOf: str(x.dataAsOf, 40), backfilled: !!x.backfilled, rebuilt: str(x.rebuilt, 10), pick: str(x.pick, 300), universe: num(x.universe), rows });
     stmts.push(env.DB.prepare(`INSERT INTO rank_history (user_id, month, scope, data, updated_at) VALUES (?, ?, ?, ?, datetime('now'))
       ON CONFLICT(user_id, month, scope) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`).bind(me.id, x.month, x.scope, data));
