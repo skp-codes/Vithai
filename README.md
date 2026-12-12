@@ -172,3 +172,11 @@ Save named sets of filters and metrics ("Save as new filter…" on any ranking p
 - **Quick actions** (⚡, top right) has shortcuts (record purchases, add a Nifty 50 stock, export, compare funds, load data, change allocation, open international funds) and **Appearance**: Auto / Light / Dark, six preset colours (Vithai green, Violet, Ocean blue, Saffron, Rose, Graphite) or **Custom colour** (any colour; Vithai derives readable shades for text, buttons, the menu and dark backgrounds). Your choice is saved to your account.
 - **Install on your phone:** open Vithai in Chrome, menu ⋮ → *Add to Home screen* (iPhone Safari: Share → *Add to Home Screen*). It appears as **Vithai** with its own icon and opens full screen.
 
+### Rank history
+
+**Research → Rank history** compares each screener's top 10 month by month: every fund section (large cap, mid/small, debt, international, gold), Indian stocks and US stocks. Each month is ranked with your default filter for that page (or Vithai's default if you haven't set one), and the column header says which. Cells show the score, places moved since the month before (▲▼, **new**), and ★ for what you picked that month: the fund in your plan or bought (or the top pick if you had no plan), Nifty 50 stocks you bought, or your US basket. Summary cards list what stayed in the top 10 every month, what's new and what dropped out; click a name to follow it across months.
+
+Vithai saves the current month's top 10s by itself whenever you use the app and after each data import; once a month ends its snapshot stays as it was. To add months from before this feature, load old Indian or US stock exports on the Data page with **"These are older exports, for rank history only"** ticked and the month chosen. They're ranked with your current filter and don't touch your current data. Fund rankings can't be rebuilt for past months.
+
+Needs the database update in `migrations/0007_rank_history.sql`: run `npm run db:migrate` (or `npx wrangler d1 migrations apply vithai --remote`) before deploying.
+

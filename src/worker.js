@@ -93,6 +93,9 @@ async function route(request, env, url) {
   if (p === '/api/transactions' && m === 'POST') return addTx(request, env, me);
   if (p.startsWith('/api/transactions/') && m === 'DELETE') return delTx(env, me, p.slice(18));
   if (p.startsWith('/api/transactions/') && m === 'PUT') return editTx(request, env, me, p.slice(18));
+  if (p === '/api/rank-history' && m === 'GET') return getRankHistory(env, me);
+  if (p === '/api/rank-history' && m === 'PUT') return putRankHistory(request, env, me);
+  if (p === '/api/rank-history' && m === 'DELETE') return delRankHistory(request, env, me);
   if (p.startsWith('/api/plans/') && m === 'GET') return getPlan(env, me, p.slice(11));
   if (p.startsWith('/api/plans/') && m === 'PUT') return putPlan(request, env, me, p.slice(11));
   if (p.startsWith('/api/plans/') && m === 'DELETE') return delPlan(env, me, p.slice(11));
@@ -651,6 +654,33 @@ async function putNifty(request, env, me) {
 
 // ---------------------------------------------------------------- monthly plans
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+// ---- rank history: each screener's top 10 per month (see migrations/0007)
+const RANK_SCOPE = /^(fund:[a-z]+|stock:(in|us))$/;
+async function getRankHistory(env, me) {
+  const r = await env.DB.prepare('SELECT month, scope, data, updated_at FROM rank_history WHERE user_id = ? ORDER BY month DESC LIMIT 600').bind(me.id).all();
+  return json({ snapshots: r.results.map((x) => ({ month: x.month, scope: x.scope, updatedAt: x.updated_at, ...JSON.parse(x.data) })) });
+}
+async function putRankHistory(request, env, me) {
+  const b = await body(request);
+  const list = (Array.isArray(b.snapshots) ? b.snapshots : [b]).slice(0, 20);
+  const stmts = [];
+  for (const x of list) {
+    if (!MONTH_RE.test(x.month || '') || !RANK_SCOPE.test(x.scope || '')) throw new HttpError(400, 'Each snapshot needs a month (2026-11) and a screener.');
+    const rows = (Array.isArray(x.rows) ? x.rows : []).slice(0, 10).map((r) => ({ id: str(r?.id, 120), name: str(r?.name, 200), ticker: str(r?.ticker, 40), key: str(r?.key, 300), score: num(r?.score) })).filter((r) => r.id);
+    const data = JSON.stringify({ filterId: str(x.filterId, 40) || 'vithai', filterName: str(x.filterName, 60) || 'Vithai default', dataAsOf: str(x.dataAsOf, 40), backfilled: !!x.backfilled, pick: str(x.pick, 300), universe: num(x.universe), rows });
+    stmts.push(env.DB.prepare(`INSERT INTO rank_history (user_id, month, scope, data, updated_at) VALUES (?, ?, ?, ?, datetime('now'))
+      ON CONFLICT(user_id, month, scope) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`).bind(me.id, x.month, x.scope, data));
+  }
+  if (stmts.length) await env.DB.batch(stmts);
+  return json({ ok: true, saved: stmts.length });
+}
+async function delRankHistory(request, env, me) {
+  const b = await body(request);
+  if (!MONTH_RE.test(b.month || '') || !RANK_SCOPE.test(b.scope || '')) throw new HttpError(400, 'Month and screener needed.');
+  await env.DB.prepare('DELETE FROM rank_history WHERE user_id = ? AND month = ? AND scope = ?').bind(me.id, b.month, b.scope).run();
+  return json({ ok: true });
+}
+
 async function getPlan(env, me, month) {
   if (!MONTH_RE.test(month)) throw new HttpError(400, 'Month must look like 2026-11.');
   const [cur, prev] = await env.DB.batch([

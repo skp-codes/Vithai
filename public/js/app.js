@@ -5,10 +5,11 @@ import { renderStocks, usPriceLookup } from './stocks.js'; // eslint-disable-lin
 import { renderPlan, recordModal } from './plan.js';
 import { metricPicker, guessGroup } from './picker.js';
 import { ACCENTS, MODES, applyTheme, themeNow } from './theme.js';
+import { renderHistory, captureRankHistory, stockSnapshot } from './rankhistory.js';
 import { fundScope, stockScope, filtersFor, filterById, defaultIdFor, viewIdFor, setViewing, filterBarHTML, filterActionsHTML, wireFilterBar, nameModal, patchFilters, patchDefault, newFilterId, migrateLegacy, filterName } from './filters.js';
 import { nameKey, cleanName } from './names.js';
 import { guessDir } from './stocks.js';
-import { KINDS, readExport, mergeParts, toDataset, uploadDataset, loadDataset, clearDatasetCache, mfFactsRows, niftyPricesFrom, saveMfFacts, autoMap, keyFieldsFor, defaultLabel, getColumnMap, saveColumnMap } from './tickertape.js';
+import { KINDS, readExport, mergeParts, toDataset, uploadDataset, loadDataset, clearDatasetCache, mfFactsRows, niftyPricesFrom, saveMfFacts, autoMap, keyFieldsFor, defaultLabel, getColumnMap, saveColumnMap, withObjects } from './tickertape.js';
 
 const S = { me: null, settings: null, funds: [], meta: {}, nifty: [], route: 'setup', fundsTab: 'largecap', loaded: false };
 const app = document.getElementById('app');
@@ -32,6 +33,7 @@ function presetAlloc(key, usSlot) {
 }
 
 const ICONS = {
+  history: '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/><circle cx="7" cy="15" r="1"/><circle cx="19" cy="8" r="1"/>',
   home: '<path d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1z"/>',
   setup: '<path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>',
   funds: '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>',
@@ -48,7 +50,7 @@ const mine = () => esc(possessive(S.me.name));
 const NAV = () => [
   ['Overview', [['home', 'Home']]],
   ['Plan', [['plan', 'Monthly plan'], ['portfolio', 'Portfolio']]],
-  ['Research', [['funds', 'Fund dashboard'], ['stocks-in', 'Indian stocks'], ['stocks-us', 'US stocks']]],
+  ['Research', [['funds', 'Fund dashboard'], ['stocks-in', 'Indian stocks'], ['stocks-us', 'US stocks'], ['history', 'Rank history']]],
   ['Settings', [['setup', 'Setup'], ['data', 'Data'], ['household', 'Household'], ...(S.me?.siteAdmin ? [['site', 'Site admin']] : [])]],
 ];
 const routes = () => NAV().flatMap(([, items]) => items);
@@ -142,8 +144,11 @@ function renderShell(force = false) {
   document.getElementById('toptitle').textContent = pageLabel();
   document.title = `${pageLabel()} · Vithai`;
   closeDrawers();
+  const md = document.getElementById('modal'); if (md && !md.hidden) md.querySelector('[data-close]')?.click(); // leave no pop-up open across pages
+  if (md && !md.hidden) md.hidden = true;
   sideMonth();
   renderPage();
+  captureHistorySoon();
 }
 
 function buildShell() {
@@ -189,9 +194,19 @@ function renderPage() {
   const main = document.getElementById('main');
   main.scrollTop = 0; window.scrollTo(0, 0);
   const ctx = { S, saveSettings, chosenFund, rankedFor, isExcluded };
-  const r = ({ home: renderHome, setup: renderSetup, funds: renderFunds, 'stocks-in': (m) => renderStocks(m, 'in', ctx), 'stocks-us': (m) => renderStocks(m, 'us', ctx), plan: (m) => renderPlan(m, ctx), portfolio: renderPortfolio, data: renderData, household: renderHousehold, site: renderSiteAdmin })[S.route](main);
+  const r = ({ home: renderHome, setup: renderSetup, funds: renderFunds, 'stocks-in': (m) => renderStocks(m, 'in', ctx), 'stocks-us': (m) => renderStocks(m, 'us', ctx), plan: (m) => renderPlan(m, ctx), history: (m) => renderHistory(m, histCtx()), portfolio: renderPortfolio, data: renderData, household: renderHousehold, site: renderSiteAdmin })[S.route](main);
   Promise.resolve(r).then(() => { if (S.after) { const sel = S.after; S.after = null; setTimeout(() => document.querySelector(sel)?.click(), 50); } });
   if (S.me.mustChangePassword) promptPasswordChange(true);
+}
+
+const prevMonthOf = (m) => { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; };
+// For rank history snapshots (rankhistory.js)
+const histCtx = () => ({ S, FUND_SLOTS, SLOTS, rankedFor, chosenFund, mine: possessive(S.me.name) });
+let historyCaptured = false;
+function captureHistorySoon() {
+  if (historyCaptured) return;
+  historyCaptured = true;
+  setTimeout(() => captureRankHistory(histCtx()).catch(() => { historyCaptured = false; }), 4000); // quietly, after the page has loaded
 }
 
 // This month at a glance, in the side menu
@@ -1001,9 +1016,13 @@ async function renderData(main) {
       plans[kind] = { group, merged, mapping: autoMap(kind, merged.columns, saved || {}) };
     }
     box.innerHTML = Object.entries(plans).map(([kind, pl]) => mappingSection(kind, pl)).join('') +
-      `<div class="row" style="margin-top:14px"><button class="btn primary" id="ttload" style="flex:0 0 auto">Load into Vithai</button><span class="note" id="ttmsg"></span></div>`;
+      `<div class="filterbox" style="margin-top:14px"><label class="toggle"><input type="checkbox" id="ttold"> These are older exports, for <b>Rank history</b> only</label>
+        <span id="ttoldm" hidden style="margin-left:10px">Month they're from: <input class="input" type="month" id="ttmonth" max="${prevMonthOf(thisMonth())}" style="width:auto;display:inline-block;padding:5px 8px"></span>
+        <p class="note" style="margin:6px 0 0">Nothing in your current data changes. Indian and US stock files are ranked with your current default filter and saved as that month's top 10 in Rank history.</p></div>
+      <div class="row" style="margin-top:14px"><button class="btn primary" id="ttload" style="flex:0 0 auto">Load into Vithai</button><span class="note" id="ttmsg"></span></div>`;
     for (const kind of Object.keys(plans)) wireSection(kind);
     document.getElementById('ttload').onclick = loadAll;
+    document.getElementById('ttold').onchange = (e) => { document.getElementById('ttoldm').hidden = !e.target.checked; document.getElementById('ttload').textContent = e.target.checked ? 'Save to Rank history' : 'Load into Vithai'; };
   }
 
   function mappingSection(kind, pl) {
@@ -1064,8 +1083,31 @@ async function renderData(main) {
 
   async function loadAll() {
     const btn = document.getElementById('ttload'), msg = document.getElementById('ttmsg');
+    const old = document.getElementById('ttold')?.checked, oldMonth = document.getElementById('ttmonth')?.value;
+    if (old && (!/^\d{4}-\d{2}$/.test(oldMonth || '') || oldMonth >= thisMonth())) { msg.textContent = 'Choose the (past) month these exports are from.'; return; }
     btn.disabled = true;
     const done = [];
+    if (old) {
+      try {
+        const snaps = [];
+        for (const [kind, pl] of Object.entries(plans)) {
+          if (kind === 'mf') { done.push(`${KINDS[kind]}: skipped. Fund rankings can't be rebuilt for past months (they use that month's NAV history).`); continue; }
+          const mapping = pl.read();
+          if (!mapping.keys.name) throw new Error(`${KINDS[kind]}: choose which column holds the name.`);
+          mapping.renames = Object.fromEntries(pl.merged.columns.map((c) => [c, mapping.renames[c] || defaultLabel(kind, c)]));
+          const merged = mergeParts(pl.group, [mapping.keys.name, mapping.keys.ticker || mapping.keys.subCategory]);
+          const ds = withObjects(toDataset(kind, merged, pl.group.map((f) => f.name), mapping)); ds.meta = {};
+          const snap = stockSnapshot(S, ds, kind, oldMonth, { backfilled: true, dataAsOf: '' });
+          if (!snap.rows.length) { done.push(`${KINDS[kind]}: nothing could be ranked; check the key fields.`); continue; }
+          snaps.push(snap);
+          done.push(`${KINDS[kind]}: top 10 for ${monthLabel(oldMonth)} saved (ranked with ${snap.filterName}).`);
+        }
+        if (snaps.length) await api('PUT', '/api/rank-history', { snapshots: snaps });
+        renderData(main);
+        setTimeout(() => openModal(`<h3>Saved to Rank history</h3><ul>${done.map((d) => `<li>${esc(d)}</li>`).join('')}</ul><p class="note">Your current data hasn't changed.</p><div class="row" style="justify-content:flex-end"><button class="btn" data-close>Close</button><a class="btn primary" href="#/history" data-close>Open Rank history</a></div>`), 50);
+      } catch (e) { msg.textContent = e.message; btn.disabled = false; }
+      return;
+    }
     try {
       for (const [kind, pl] of Object.entries(plans)) {
         const mapping = pl.read();
@@ -1094,6 +1136,7 @@ async function renderData(main) {
       const f = await api('GET', '/api/funds');
       S.funds = f.funds.map(flattenFacts); S.meta = f.meta || {};
       await attachTickertape(true);
+      captureRankHistory(histCtx(), ['mf', ...Object.keys(plans)]).catch(() => {});
       toast('Tickertape data loaded');
       renderData(main);
       setTimeout(() => openModal(`<h3>Data loaded</h3><ul>${done.map((d) => `<li>${esc(d)}</li>`).join('')}</ul><div class="row" style="justify-content:flex-end"><button class="btn primary" data-close>Done</button></div>`), 50);

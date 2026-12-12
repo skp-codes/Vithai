@@ -1,7 +1,7 @@
 // Indian and US stock dashboards, built from the Tickertape stock screener exports.
 import { esc, num, toast, openModal, possessive } from './util.js';
 import { metricPicker, guessGroup } from './picker.js';
-import { stockScope, viewIdFor, filterById, filterBarHTML, filterActionsHTML, wireFilterBar } from './filters.js';
+import { stockScope, viewIdFor, filterById, defaultIdFor, filterBarHTML, filterActionsHTML, wireFilterBar } from './filters.js';
 import { rankRows } from './ranking.js';
 import { loadDataset, companyKey, keyFieldsFor } from './tickertape.js';
 
@@ -22,6 +22,21 @@ function defaultCriteria(ds, numCols) {
     else missing.push(f.label);
   }
   return { criteria: out, missing };
+}
+
+// The ranking a stock page shows under a given filter ('vithai', one of yours, or the page default),
+// without drawing the page. Used for rank history snapshots.
+export function stockRanking(S, ds, mkt, filterId = defaultIdFor(S, stockScope(mkt))) {
+  const numCols = ds.columns.filter((c) => c.type === 'num').map((c) => c.label);
+  const K = ds.keys || {};
+  const saved = filterId === 'vithai' ? {} : filterById(S, stockScope(mkt), filterId)?.cfg || {};
+  const criteria = (saved.criteria || defaultCriteria(ds, numCols).criteria).filter(([l]) => numCols.includes(l));
+  const topN = saved.topN ?? 500, sectors = saved.sectors || [];
+  const mcapCol = K.marketCap && numCols.includes(K.marketCap) ? K.marketCap : null;
+  let rows = ds.objects;
+  if (K.sector && sectors.length) rows = rows.filter((o) => sectors.includes(o[K.sector]));
+  if (mcapCol && topN > 0) rows = [...rows].sort((a, b) => (b[mcapCol] ?? -1) - (a[mcapCol] ?? -1)).slice(0, topN);
+  return { ranked: rankRows(rows, criteria), nameCol: K.name || ds.columns[0].label, tickerCol: K.ticker || null, universe: rows.length };
 }
 
 export async function renderStocks(main, mkt, ctx) {

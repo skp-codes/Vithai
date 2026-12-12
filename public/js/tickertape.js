@@ -269,7 +269,12 @@ export async function loadDataset(kind, force = false) {
   }
   const ds = JSON.parse(await gunzip(await res.arrayBuffer()));
   ds.meta = JSON.parse(decodeURIComponent(res.headers.get('x-dataset-meta') || '%7B%7D'));
-  if (!ds.keys) ds.keys = legacyKeys(ds); // datasets loaded before key mapping existed
+  cache[kind] = withObjects(ds);
+  return ds;
+}
+// Row objects keyed by column label, plus a stable __key (name|ticker); also used for old exports (rank history)
+export function withObjects(ds) {
+  if (!ds.keys) ds.keys = legacyKeys(ds);
   const nameIdx = ds.columns.findIndex((c) => c.label === ds.keys.name);
   const tIdx = ds.columns.findIndex((c) => c.label === (ds.keys.ticker || ds.keys.subCategory));
   ds.objects = ds.rows.map((r) => {
@@ -278,7 +283,6 @@ export async function loadDataset(kind, force = false) {
     o.__key = `${r[nameIdx < 0 ? 0 : nameIdx] ?? ''}|${tIdx < 0 ? (r[1] ?? '') : (r[tIdx] ?? '')}`;
     return o;
   });
-  cache[kind] = ds;
   return ds;
 }
 export const clearDatasetCache = (kind) => { delete cache[kind]; };
