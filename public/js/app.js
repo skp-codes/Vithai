@@ -1114,7 +1114,7 @@ async function renderData(main) {
           const snap = stockSnapshot(S, ds, kind, oldMonth, { backfilled: true, dataAsOf: '' });
           if (!snap.rows.length) { done.push(`${KINDS[kind]}: nothing could be ranked; check the key fields.`); continue; }
           snaps.push(snap);
-          done.push(`${KINDS[kind]}: top 10 for ${monthLabel(oldMonth)} saved (ranked with ${snap.filterName}).`);
+          done.push(`${KINDS[kind]}: top ${snap.rows.length} for ${monthLabel(oldMonth)} saved (ranked with ${snap.filterName}).`);
         }
         if (snaps.length) await api('PUT', '/api/rank-history', { snapshots: snaps });
         renderData(main);
