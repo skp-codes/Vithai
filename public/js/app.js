@@ -965,7 +965,7 @@ async function renderData(main) {
         <p class="note" style="margin-top:10px"><b>On phones it's best-effort:</b> the script was built for Tickertape's desktop page. Tickertape's mobile layout is different, and phones often block or rename multiple downloads. If it doesn't work, export from a computer about once a month. Everyone in your household can still use Vithai on their phones, because the loaded data is stored for the household.</p>
       </details></div>
     <div class="card"><h3>2 · Load the files into Vithai</h3>
-      ${admin ? `<p class="sub">Select all the CSV files at once: every part, for any of the three screeners. Vithai works out which is which and joins the parts back together.</p>
+      ${admin ? `<p class="sub">Select all the CSV files at once: every part, for any of the three screeners. Vithai works out which is which and joins the parts back together. After you choose the files, the next step has the <b>older exports, for Rank history only</b> box (ticked by default) and the month they're from; untick it to load this month's data.</p>
       <label class="btn primary"><input type="file" id="ttfiles" accept=".csv,.xlsx,.xls" multiple hidden>Choose files…</label>
       <div id="ttprev" style="margin-top:14px"></div>` : '<p class="sub">Only a household admin can load data.</p>'}</div>`;
 
