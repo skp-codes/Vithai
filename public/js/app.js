@@ -1016,13 +1016,19 @@ async function renderData(main) {
       plans[kind] = { group, merged, mapping: autoMap(kind, merged.columns, saved || {}) };
     }
     box.innerHTML = Object.entries(plans).map(([kind, pl]) => mappingSection(kind, pl)).join('') +
-      `<div class="filterbox" style="margin-top:14px"><label class="toggle"><input type="checkbox" id="ttold"> These are older exports, for <b>Rank history</b> only</label>
-        <span id="ttoldm" hidden style="margin-left:10px">Month they're from: <input class="input" type="month" id="ttmonth" max="${prevMonthOf(thisMonth())}" style="width:auto;display:inline-block;padding:5px 8px"></span>
-        <p class="note" style="margin:6px 0 0">Nothing in your current data changes. Indian and US stock files are ranked with your current default filter and saved as that month's top 10 in Rank history.</p></div>
-      <div class="row" style="margin-top:14px"><button class="btn primary" id="ttload" style="flex:0 0 auto">Load into Vithai</button><span class="note" id="ttmsg"></span></div>`;
+      `<div class="filterbox" style="margin-top:14px"><label class="toggle"><input type="checkbox" id="ttold" checked> These are older exports, for <b>Rank history</b> only</label>
+        <span id="ttoldm" style="margin-left:10px">Month they're from: <input class="input" type="month" id="ttmonth" value="${prevMonthOf(thisMonth())}" max="${prevMonthOf(thisMonth())}" style="width:auto;display:inline-block;padding:5px 8px"></span>
+        <p class="note" id="ttoldnote" style="margin:6px 0 0"><b>Ticked:</b> nothing in your current data changes; Indian and US stock files are ranked with your current default filter and saved as that month's top 10 in Rank history. <b>Untick it to load this month's data into Vithai.</b></p></div>
+      <div class="row" style="margin-top:14px"><button class="btn primary" id="ttload" style="flex:0 0 auto">Save to Rank history</button><span class="note" id="ttmsg"></span></div>`;
     for (const kind of Object.keys(plans)) wireSection(kind);
     document.getElementById('ttload').onclick = loadAll;
-    document.getElementById('ttold').onchange = (e) => { document.getElementById('ttoldm').hidden = !e.target.checked; document.getElementById('ttload').textContent = e.target.checked ? 'Save to Rank history' : 'Load into Vithai'; };
+    document.getElementById('ttold').onchange = (e) => {
+      document.getElementById('ttoldm').hidden = !e.target.checked;
+      document.getElementById('ttoldnote').innerHTML = e.target.checked
+        ? "<b>Ticked:</b> nothing in your current data changes; Indian and US stock files are ranked with your current default filter and saved as that month's top 10 in Rank history. <b>Untick it to load this month's data into Vithai.</b>"
+        : '<b>Unticked:</b> these files replace your current data for each screener, as a normal monthly import.';
+      document.getElementById('ttload').textContent = e.target.checked ? 'Save to Rank history' : 'Load into Vithai';
+    };
   }
 
   function mappingSection(kind, pl) {
