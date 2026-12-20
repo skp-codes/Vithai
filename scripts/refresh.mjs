@@ -116,14 +116,7 @@ async function indexMembers() {
     try {
       const syms = symbolsFromWikiTable(await getText(`https://en.wikipedia.org/wiki/${page}`), name.startsWith('Dow') ? 25 : 80);
       if (syms.length) out.us[name] = syms;
-      else {
-        console.warn(`  ${name}: no ticker table found on Wikipedia`);
-        const html = await getText(`https://en.wikipedia.org/wiki/${page}`);
-        for (const [, attrs, body] of [...html.matchAll(/<table([^>]*)>([\s\S]*?)<\/table>/gi)].slice(0, 12)) {
-          const rows = body.split(/<tr[^>]*>/i).slice(1, 3).map((r) => r.split(/<t[hd][^>]*>/i).slice(1).map((c) => c.replace(/<[^>]+>/g, '').trim().slice(0, 25)).join(' | '));
-          console.warn(`    table${attrs.slice(0, 80)} rows=${body.split(/<tr/i).length - 1}: ${rows.join(' // ').slice(0, 300)}`);
-        }
-      }
+      else console.warn(`  ${name}: no ticker table on its Wikipedia page (it lists company names only), so no list this time`);
     } catch (e) { console.warn(`  ${name}: ${e.message}`); }
   }
   if (!out.us['S&P 500']) {
