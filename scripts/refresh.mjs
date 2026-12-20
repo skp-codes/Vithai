@@ -82,16 +82,22 @@ export function symbolsFromCsv(text) {
   if (i < 0) return [];
   return lines.slice(1).map((l) => (l.split(',')[i] || '').trim().replace(/^"|"$/g, '')).filter(Boolean);
 }
-// The ticker column of the Wikipedia table with id="constituents"
-export function symbolsFromWikiTable(html) {
-  const m = String(html).match(/<table[^>]*id="constituents"[^>]*>([\s\S]*?)<\/table>/i);
-  if (!m) return [];
-  const text = (c) => c.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#160;|&nbsp;/g, ' ').trim();
-  const rows = m[1].split(/<tr[^>]*>/i).slice(1).map((r) => r.split(/<t[hd][^>]*>/i).slice(1).map(text));
-  const head = rows.find((r) => r.some((c) => /^(symbol|ticker)/i.test(c)));
-  if (!head) return [];
-  const i = head.findIndex((c) => /^(symbol|ticker)/i.test(c));
-  return rows.filter((r) => r !== head && r[i] && /^[A-Z][A-Z0-9.\-]{0,6}$/.test(r[i])).map((r) => r[i]);
+// The ticker column of a Wikipedia constituents table: the one with id="constituents", else the biggest
+// table with a Symbol/Ticker column. Cells like "NYSE: MMM" or "MMM (NYSE)" give MMM.
+export function symbolsFromWikiTable(html, min = 20) {
+  const text = (c) => c.replace(/<sup[\s\S]*?<\/sup>/gi, '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#160;|&nbsp;/g, ' ').trim();
+  const tick = (c) => { const m = c.match(/(?:^|[:\s])([A-Z][A-Z0-9]{0,5}(?:[.\-][A-Z])?)(?:\s*\(|\s*$)/); return m ? m[1] : null; };
+  const tables = [...String(html).matchAll(/<table([^>]*)>([\s\S]*?)<\/table>/gi)].map(([, attrs, body]) => ({ main: /id="constituents"/i.test(attrs), body }));
+  const read = ({ body }) => {
+    const rows = body.split(/<tr[^>]*>/i).slice(1).map((r) => r.split(/<t[hd][^>]*>/i).slice(1).map(text));
+    const head = rows.find((r) => r.some((c) => /^(symbol|ticker)/i.test(c)));
+    if (!head) return [];
+    const i = head.findIndex((c) => /^(symbol|ticker)/i.test(c));
+    return [...new Set(rows.filter((r) => r !== head && r[i]).map((r) => tick(r[i])).filter(Boolean))];
+  };
+  const main = tables.filter((t) => t.main).map(read).find((x) => x.length >= min);
+  if (main) return main;
+  return tables.map(read).sort((a, b) => b.length - a.length).find((x) => x.length >= min) || [];
 }
 async function getText(url) {
   const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: '*/*' } });
@@ -107,7 +113,10 @@ async function indexMembers() {
     await sleep(300);
   }
   for (const [name, page] of Object.entries(US_INDICES)) {
-    try { const syms = symbolsFromWikiTable(await getText(`https://en.wikipedia.org/wiki/${page}`)); if (syms.length) out.us[name] = syms; } catch { /* keep last time's list */ }
+    try {
+      const syms = symbolsFromWikiTable(await getText(`https://en.wikipedia.org/wiki/${page}`), name.startsWith('Dow') ? 25 : 80);
+      if (syms.length) out.us[name] = syms; else console.warn(`  ${name}: no ticker table found on Wikipedia`);
+    } catch (e) { console.warn(`  ${name}: ${e.message}`); }
   }
   if (!out.us['S&P 500']) {
     try { const syms = symbolsFromCsv(await getText('https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv')); if (syms.length) out.us['S&P 500'] = syms; } catch { /* none */ }
