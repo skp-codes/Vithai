@@ -32,6 +32,8 @@ export const SLOTS = {
   debt: { label: 'Debt', short: 'Debt', kind: 'mf' },
   international: { label: 'International', short: 'International', kind: 'mf' },
   gold: { label: 'Gold', short: 'Gold', kind: 'etf' },
+  index: { label: 'Index funds', short: 'Index funds', kind: 'mf' },
+  etf: { label: 'ETFs', short: 'ETFs', kind: 'etf' },
   nifty50: { label: 'Nifty 50 stocks', short: 'Nifty 50', kind: 'stocks' },
   usstocks: { label: 'US stocks', short: 'US stocks', kind: 'us' },
 };
@@ -53,6 +55,12 @@ export const DEFAULT_CRITERIA = {
     ['maxDrawdown', 1], ['expenseRatio', 1]] },
   gold: { minAge: 3, sub: [], criteria: [
     ['expenseRatio', 2], ['trackingError', 2], ['aum', 1], ['cagr3', 0.5]] },
+  // Index funds and ETFs: a good tracker is cheap, tracks its index closely and is big enough to trade well.
+  // Compared within one index family (Nifty 50 by default), since returns differ by index, not by fund.
+  index: { minAge: 1, sub: ['Nifty 50'], criteria: [
+    ['trackingError', 2], ['expenseRatio', 2], ['aum', 1], ['ret1y', 0.5]] },
+  etf: { minAge: 1, sub: ['Nifty 50'], criteria: [
+    ['trackingError', 2], ['expenseRatio', 1.5], ['aum', 1.5], ['ret1y', 0.5]] },
 };
 
 function percentiles(values, dir) {

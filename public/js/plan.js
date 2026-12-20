@@ -6,8 +6,9 @@ import { SLOTS } from './ranking.js';
 import { loadDataset } from './tickertape.js';
 import { usPriceLookup } from './stocks.js';
 
-const FUND_SECTIONS = ['largecap', 'midsmall', 'debt', 'international', 'gold'];
-const ORDER = ['nifty50', 'largecap', 'midsmall', 'debt', 'gold', 'international', 'usstocks'];
+const FUND_SECTIONS = ['largecap', 'midsmall', 'debt', 'international', 'gold', 'index', 'etf'];
+const OPTIONAL = ['index', 'etf']; // shown in the plan only when allocated or used that month
+const ORDER = ['nifty50', 'largecap', 'midsmall', 'index', 'etf', 'debt', 'gold', 'international', 'usstocks'];
 export const NIFTY_ID = '__nifty50__', US_ID = '__usbasket__';
 const uid = () => Math.random().toString(36).slice(2, 10);
 const freshLine = ({ skip, extra, ...l }) => ({ ...l, id: uid() }); // eslint-disable-line no-unused-vars
@@ -160,7 +161,7 @@ export async function renderPlan(main, ctx) {
     ${draft ? '' : `<div class="row tight planacts" style="margin-bottom:16px">${previous ? `<button class="btn" id="copyprev">Replace with ${esc(monthLabel(previous.month))}'s plan</button>` : ''}
       <button class="btn" id="rebuild"><span class="lg">Rebuild from my allocation</span><span class="sh">Rebuild from allocation</span></button><button class="btn danger" id="delplan"><span class="lg">Delete this month's plan</span><span class="sh">Delete plan</span></button></div>`}
     <div class="group-title"><h3>Still to buy in ${esc(monthLabel(month))}</h3><span class="muted">${pendingCount()} item${pendingCount() === 1 ? '' : 's'} left</span></div>
-    ${ORDER.filter((slot) => lines.some((l) => l.slot === slot) || FUND_SECTIONS.includes(slot) || slot === 'nifty50' || (slot === 'usstocks' && s.usSlot)).map(section).join('')}
+    ${ORDER.filter((slot) => lines.some((l) => l.slot === slot) || (FUND_SECTIONS.includes(slot) && (!OPTIONAL.includes(slot) || (s.alloc?.[slot] || 0) > 0 || transactions.some((t) => t.slot === slot))) || slot === 'nifty50' || (slot === 'usstocks' && s.usSlot)).map(section).join('')}
     ${boughtCard()}`;
 
   function pendingCount() {
@@ -203,11 +204,11 @@ export async function renderPlan(main, ctx) {
       <p class="note" style="margin:2px 0 0">Planned ${inr(sum(ls, 'amount'))} · recorded ${inr(sum(tx, 'amount'))}</p></div><div class="row tight">${extra}</div></div>`;
     if (FUND_SECTIONS.includes(slot)) {
       const todo = ls.filter((l) => !isBought(slot, l.assetId));
-      return `<div class="card">${head(`<button class="btn small" data-add="${slot}">+ Add ${slot === 'gold' ? 'gold fund / ETF' : 'fund'} or extra purchase</button>`)}
+      return `<div class="card">${head(`<button class="btn small" data-add="${slot}">+ Add ${slot === 'gold' ? 'gold fund / ETF' : slot === 'etf' ? 'ETF' : slot === 'index' ? 'index fund' : 'fund'} or extra purchase</button>`)}
         ${slot === 'international' && todo.length ? vrTrackerNote(' If yours is closed, hold this money and invest it when the fund reopens.') : ''}
         ${ls.length && !todo.length ? allDone(slot) : `<div class="tablewrap"><table class="t"><thead><tr><th>Fund</th><th class="r">Planned ₹</th><th class="r">Units bought</th><th class="r">NAV paid</th><th class="r">Amount</th><th></th></tr></thead>
         <tbody>${todo.map((l) => { const f = fundOf(l.assetId); return `<tr>
-          <td class="nm">${esc(l.assetName)}<span class="a">${f ? esc(f.amc) : '<span class="warn">no longer in the fund list</span>'}${slot === 'gold' ? ' · buy on Kite' : ''}${f?.nav ? ` · latest NAV ${num(f.nav, 4)}, about ${num(l.amount / f.nav, 3)} units` : ''}</span></td>
+          <td class="nm">${esc(l.assetName)}<span class="a">${f ? esc(f.amc) : '<span class="warn">no longer in the fund list</span>'}${slot === 'gold' || slot === 'etf' ? ' · buy on Kite' : ''}${f?.nav ? ` · latest NAV ${num(f.nav, 4)}, about ${num(l.amount / f.nav, 3)} units` : ''}</span></td>
           <td class="r"><input class="input num amt" data-line="${l.id}" type="number" min="0" step="100" value="${l.amount}" style="width:92px;padding:4px 8px"></td>
           ${entryCells(slot, l.assetId, l.assetName, f?.nav ? +(l.amount / f.nav).toFixed(3) : '', f?.nav)}
           <td style="white-space:nowrap"><button class="btn small" data-rec="${l.id}" title="Record with a date, amount and note">More…</button> <button class="btn small danger" data-drop="${l.id}">Drop</button></td></tr>`; }).join('')}
@@ -431,7 +432,7 @@ function addFundModal(slot, ctx, onPick) {
   const ranked = rankedFor(slot);
   const rankOf = new Map(ranked.map((f) => [f.code, f.rank]));
   const all = S.funds.filter((f) => f.slot === slot).sort((a, b) => (rankOf.get(a.code) ?? 1e9) - (rankOf.get(b.code) ?? 1e9) || a.name.localeCompare(b.name));
-  openModal(`<h3>Add a ${SLOTS[slot].label.toLowerCase()} ${slot === 'gold' ? 'fund or ETF' : 'fund'}</h3>
+  openModal(`<h3>${slot === 'etf' ? 'Add an ETF' : slot === 'index' ? 'Add an index fund' : `Add a ${SLOTS[slot].label.toLowerCase()} ${slot === 'gold' ? 'fund or ETF' : 'fund'}`}</h3>
     <p class="note">Sorted by your ranking on the Fund dashboard. Funds from excluded fund houses are marked. Pick a fund, then either add it to this month's plan, or record a purchase you've already made that wasn't in the plan (you'll enter the units, NAV and date next).</p>
     <input class="input" id="afq" placeholder="Search…" style="margin-bottom:8px">
     <div class="tablewrap" style="max-height:45vh"><table class="t"><tbody id="afl"></tbody></table></div>

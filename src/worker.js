@@ -7,7 +7,7 @@ import {
 } from './auth.js';
 import { nameKey, cleanName } from './names.js';
 
-const SLOTS = ['largecap', 'midsmall', 'debt', 'international', 'gold', 'nifty50', 'usstocks'];
+const SLOTS = ['largecap', 'midsmall', 'debt', 'international', 'gold', 'index', 'etf', 'nifty50', 'usstocks'];
 const MARKETS = ['in', 'us', 'mf']; // Tickertape datasets kept in KV
 export const DEFAULT_SETTINGS = {
   monthlyTotal: 50000,

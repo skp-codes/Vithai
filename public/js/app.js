@@ -13,8 +13,9 @@ import { KINDS, readExport, mergeParts, toDataset, uploadDataset, loadDataset, c
 
 const S = { me: null, settings: null, funds: [], meta: {}, nifty: [], route: 'setup', fundsTab: 'largecap', loaded: false };
 const app = document.getElementById('app');
-const FUND_SLOTS = ['largecap', 'midsmall', 'debt', 'international', 'gold'];
-const SUB_OPTIONS = { midsmall: ['Mid Cap', 'Small Cap'], debt: ['Corporate Bond', 'Banking and PSU'] };
+const FUND_SLOTS = ['largecap', 'midsmall', 'index', 'etf', 'debt', 'international', 'gold'];
+const INDEX_GROUPS = ['Nifty 50', 'Next 50', 'Nifty 100', 'Sensex & BSE', 'Broad market', 'Midcap', 'Smallcap', 'Factor & smart beta', 'Sector & theme', 'Other'];
+const SUB_OPTIONS = { midsmall: ['Mid Cap', 'Small Cap'], debt: ['Corporate Bond', 'Banking and PSU'], index: INDEX_GROUPS, etf: INDEX_GROUPS };
 const FACT_KEYS = ['expenseRatio', 'aum', 'exitLoad', 'alpha', 'peRatio', 'ytm'];
 
 // Ready-made allocation mixes for the Setup page (percent of the monthly total)
@@ -509,7 +510,7 @@ function renderFunds(main) {
       <div>
         ${slot === 'international' ? vrTrackerNote(' Then confirm in Coin before investing.') : ''}
         <div class="pick-box">${chosen.fund
-          ? `<div>Your ${SLOTS[slot].label.toLowerCase()} fund: <b>${esc(chosen.fund.name)}</b> ${chosen.pinned ? '<span class="badge">pinned</span>' : `<span class="badge good">top ranked · ${esc(filterName(S, scope, defaultIdFor(S, scope)))}</span>`}</div>${chosen.pinned ? '<button class="btn small" id="unpin">Use top-ranked instead</button>' : ''}`
+          ? `<div>Your ${slot === 'index' ? 'index fund' : slot === 'etf' ? 'ETF' : `${SLOTS[slot].label.toLowerCase()} fund`}: <b>${esc(chosen.fund.name)}</b> ${chosen.pinned ? '<span class="badge">pinned</span>' : `<span class="badge good">top ranked · ${esc(filterName(S, scope, defaultIdFor(S, scope)))}</span>`}</div>${chosen.pinned ? '<button class="btn small" id="unpin">Use top-ranked instead</button>' : ''}`
           : '<div>No eligible funds with the current filters.</div>'}</div>
         <div class="toolbar"><input class="input search" id="fsearch" placeholder="Search fund or AMC…" value="${esc(fundSearch)}">
           <span class="note" id="fcount"></span></div>
@@ -599,7 +600,7 @@ function renderFunds(main) {
     else if (fundSort.dir < 0) list = [...list].reverse();
     const cols = [
       ['rank', '#', 'r'], ['name', 'Fund', ''], ['score', 'Score', 'r'],
-      ...(slot === 'gold' ? [['trackingError', 'Track. err %', 'r']] : []),
+      ...(['gold', 'index', 'etf'].includes(slot) ? [['trackingError', 'Track. err %', 'r']] : []),
       ['ret1y', '1Y %', 'r'], ['cagr3', '3Y %', 'r'], ['cagr5', '5Y %', 'r'], ['cagr10', '10Y %', 'r'], ['rolling3Avg', '3Y roll %', 'r'],
       ['sharpe', 'Sharpe', 'r'], ['sortino', 'Sortino', 'r'], ['maxDrawdown', 'Max DD %', 'r'], ['volatility', 'Vol %', 'r'],
       ['expenseRatio', 'Exp %', 'r'], ['aum', 'AUM ₹Cr', 'r'], ['ageYears', 'Age', 'r'], ['nav', 'NAV', 'r'],
@@ -607,7 +608,7 @@ function renderFunds(main) {
     ];
     const cell = (f, k) => {
       if (k === 'rank') return `<span class="rank">${f.rank}</span>`;
-      if (k === 'name') return `${esc(f.name)}${f.code === chosen.fund?.code ? ' <span class="badge good">your pick</span>' : ''}${/closed|paused|suspend/i.test(f.facts?.status || '') ? ' <span class="badge bad">closed</span>' : ''}<span class="a">${esc(f.amc)}</span>`;
+      if (k === 'name') return `${esc(f.name)}${f.code === chosen.fund?.code ? ' <span class="badge good">your pick</span>' : ''}${/closed|paused|suspend/i.test(f.facts?.status || '') ? ' <span class="badge bad">closed</span>' : ''}<span class="a">${esc(f.amc)}${f.index ? ` · tracks ${esc(f.index)}` : ''}</span>`;
       if (k === 'score') return f.score === null ? '–' : `${num(f.score, 1)}<span class="score-bar"><i style="width:${f.score}%"></i></span>${f.coverage < 0.75 ? ` <span class="badge" title="Has ${Math.round(f.coverage * 100)}% of the criteria data">${Math.round(f.coverage * 100)}%</span>` : ''}`;
       if (k === 'aum') return f[k] === null ? '–' : num(f[k], 0);
       if (k === 'ageYears') return num(f[k], 1);

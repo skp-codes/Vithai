@@ -4,7 +4,7 @@ import { tidyFundName } from './names.js';
 
 // Fund names arrive as AMCs publish them (some in capitals, some with "(erstwhile …)"); tidy them once, here,
 // so every screen shows the same clean name. Stocks are left alone.
-const FUND_SLOT_SET = new Set(['largecap', 'midsmall', 'debt', 'international', 'gold']);
+const FUND_SLOT_SET = new Set(['largecap', 'midsmall', 'debt', 'international', 'gold', 'index', 'etf']);
 function tidyNames(d) {
   if (!d || typeof d !== 'object') return d;
   const fix = (x) => { if (x && FUND_SLOT_SET.has(x.slot) && x.assetName) x.assetName = tidyFundName(x.assetName); };

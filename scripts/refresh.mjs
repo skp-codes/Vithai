@@ -15,6 +15,7 @@
 //     so Rank history can rebuild past months' fund rankings.
 
 import { readFile, writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 import { parseHistory, computeMetrics, medianDaily, trackingError } from '../public/js/metrics.js';
 
 const args = process.argv.slice(2);
@@ -31,7 +32,36 @@ export const SLOT_RULES = {
   debt: /(Corporate Bond Fund|Banking and PSU( Debt)? Fund)$/i,
   international: /(FoF Overseas|Fund of Funds investing overseas|ETFs investing overseas)$/i,
   gold: /Gold ETF$/i,
+  index: /Index Funds?$/i,
+  etf: /Other\s+ETFs?$/i,
 };
+// Index funds and ETFs: Indian equity indices only (debt, silver/gold and overseas trackers have their own sections or aren't covered)
+const NOT_EQUITY_INDEX = /gilt|g-?sec|\bsdl\b|bond|crisil|liquid|money market|overnight|target maturity|t-?bill|treasury|\bibx\b|debt|constant maturity|\brate\b|silver|gold|nasdaq|s&p ?500|hang seng|nyse|fang|global|msci|\bus\b|u\.s\.|taiwan|japan|china|developed|world|international|overseas|arbitrage|fof|fund of fund/i;
+
+// Which index a tracker follows, from its name: "UTI Nifty 50 Index Fund - Direct Plan - Growth" → "Nifty 50"
+export function indexName(name, amc = '') {
+  let s = String(name).replace(/\s*[-–]\s*(direct|regular)\b.*$/i, '').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  const brand = String(amc).replace(/\s*mutual\s*fund.*$/i, '').trim().split(/\s+/).filter(Boolean);
+  for (const w of brand) { const m = s.match(/^(\S+)\s+/); if (m && m[1].toLowerCase().replace(/[^a-z0-9]/g, '') === w.toLowerCase().replace(/[^a-z0-9]/g, '')) s = s.slice(m[0].length); else break; }
+  s = s.replace(/\b(index funds?|index|funds?|etfs?|exchange traded|bees|scheme|option|growth|plan|direct|[-–])\b/gi, ' ').replace(/[-–]/g, ' ').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^s&p\s+/i, '');
+  return s.replace(/\b([a-z])([a-z]*)/gi, (w, a, b) => (w.length <= 4 && w === w.toUpperCase() && /[A-Z]/.test(w) && !/^NIFTY$/i.test(w) ? w : a.toUpperCase() + b.toLowerCase()));
+}
+const indexKey = (label) => label.toLowerCase().replace(/[^a-z0-9]/g, '');
+// A broad family for the section's filter chips
+export function indexGroup(label) {
+  const n = ` ${label.toLowerCase()} `;
+  if (/equal weight|value|quality|momentum|low vol|volatility|alpha|dividend|shariah|enhanced|factor|growth sectors|esg/.test(n)) return 'Factor & smart beta';
+  if (/bank|financial|\bit\b|tech|pharma|health|auto|fmcg|consum|infra|psu|cpse|energy|oil|metal|realty|manufactur|defen|tourism|\bev\b|digital|commodit|mnc|services|housing|capital market|innovation|rail|media|chemical|pse|bharat 22|sector|thematic|internet|insurance/.test(n)) return 'Sector & theme';
+  if (/next ?50/.test(n)) return 'Next 50';
+  if (/nifty ?50(?!\d)/.test(n) && !/nifty ?50 ?0/.test(n)) return 'Nifty 50';
+  if (/sensex|bse ?100|bse ?200|bse ?500/.test(n)) return 'Sensex & BSE';
+  if (/nifty ?100(?!\d)/.test(n)) return 'Nifty 100';
+  if (/nifty ?200|nifty ?500|total market|large ?mid|largemid|multicap|nifty india/.test(n)) return 'Broad market';
+  if (/mid ?cap|mid ?small|midsmall/.test(n)) return 'Midcap';
+  if (/small ?cap|micro ?cap/.test(n)) return 'Smallcap';
+  return 'Other';
+}
 const isDirectGrowth = (name) => /direct/i.test(name) && /growth/i.test(name) && !/idcw|dividend|bonus|payout/i.test(name);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -73,10 +103,17 @@ async function main() {
   const universe = [];
   for (const [slot, re] of Object.entries(SLOT_RULES)) {
     let list = latest.filter((s) => s.date && parseDMY(s.date) >= cutoff && re.test(s.schemeCategory || ''));
-    list = slot === 'gold' ? list.filter((s) => !/fof|fund of fund/i.test(s.schemeName)) : list.filter((s) => isDirectGrowth(s.schemeName));
+    if (slot === 'gold') list = list.filter((s) => !/fof|fund of fund/i.test(s.schemeName));
+    else if (slot === 'etf') list = list.filter((s) => !NOT_EQUITY_INDEX.test(s.schemeName) && !/idcw|dividend payout|bonus|regular/i.test(s.schemeName));
+    else if (slot === 'index') list = list.filter((s) => isDirectGrowth(s.schemeName) && !NOT_EQUITY_INDEX.test(s.schemeName));
+    else list = list.filter((s) => isDirectGrowth(s.schemeName));
     const seen = new Set();
     list = list.filter((s) => !seen.has(s.schemeCode) && seen.add(s.schemeCode)).slice(0, LIMIT);
-    for (const s of list) universe.push({ slot, code: String(s.schemeCode), name: s.schemeName, amc: s.fundHouse || '', category: s.schemeCategory });
+    for (const s of list) {
+      const u = { slot, code: String(s.schemeCode), name: s.schemeName, amc: s.fundHouse || '', category: s.schemeCategory };
+      if (slot === 'index' || slot === 'etf') { u.index = indexName(s.schemeName, s.fundHouse); u.category = `${slot === 'etf' ? 'ETF' : 'Index fund'} · ${indexGroup(u.index)}`; }
+      universe.push(u);
+    }
     console.log(`  ${slot}: ${list.length} schemes`);
   }
 
@@ -94,13 +131,24 @@ async function main() {
     const series = histories.get(u.code);
     const m = series ? computeMetrics(series) : null;
     if (!m) { console.warn(`  skipped ${u.name} (no usable history)`); continue; }
+    if (u.index) m.index = u.index;
     rows.push({ ...u, nav: m.nav, navDate: m.navDate, metrics: m });
   }
 
-  // Tracking error for gold ETFs: vs the median daily move of all gold ETFs (a clean proxy for gold)
-  const goldRows = rows.filter((r) => r.slot === 'gold');
-  const bench = medianDaily(goldRows.map((r) => histories.get(r.code)));
-  for (const r of goldRows) r.metrics.trackingError = trackingError(histories.get(r.code), bench);
+  // Tracking error: gold ETFs vs the median daily move of all gold ETFs (a clean proxy for gold); index funds
+  // and ETFs vs the median of every fund tracking the same index (needs at least 3 of them)
+  const trackGroups = (list) => {
+    const g = new Map();
+    for (const r of list) {
+      const k = r.slot === 'gold' ? 'gold' : (r.slot === 'index' || r.slot === 'etf') ? indexKey(r.index || '') : null;
+      if (k) g.set(k, [...(g.get(k) || []), r]);
+    }
+    return [...g.values()].filter((x) => x.length >= 3);
+  };
+  for (const grp of trackGroups(rows)) {
+    const bench = medianDaily(grp.map((r) => histories.get(r.code)));
+    for (const r of grp) r.metrics.trackingError = trackingError(histories.get(r.code), bench);
+  }
 
   // Seed facts (expense ratio, AUM, exit load) researched by hand; the app's own edits take priority
   const seed = JSON.parse(await readFile(new URL('../data/seed-facts.json', import.meta.url), 'utf8'));
@@ -128,9 +176,10 @@ async function main() {
       funds[r.code] = Object.fromEntries(HIST_KEYS.map((key) => [key, m[key] ?? null]));
       if (m.navDate > asOf) asOf = m.navDate;
     }
-    const gold = rows.filter((r) => r.slot === 'gold' && funds[r.code]);
-    const goldBench = medianDaily(gold.map((r) => cut(histories.get(r.code))));
-    for (const r of gold) funds[r.code].trackingError = trackingError(cut(histories.get(r.code)), goldBench);
+    for (const grp of trackGroups(rows.filter((r) => funds[r.code]))) {
+      const bench = medianDaily(grp.map((r) => cut(histories.get(r.code))));
+      for (const r of grp) funds[r.code].trackingError = trackingError(cut(histories.get(r.code)), bench);
+    }
     history.push({ month, asOf, funds });
   }
   if (HISTORY) console.log(`Worked out month-end figures for ${history.length} past months (${history.map((h) => h.month).at(-1)} to ${history[0]?.month}).`);
@@ -164,4 +213,4 @@ async function main() {
   console.log('Done.');
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch((e) => { console.error(e); process.exit(1); });
