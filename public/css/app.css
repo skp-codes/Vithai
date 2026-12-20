@@ -462,3 +462,7 @@ table.rh.compact .rh-cell .rh-n { -webkit-line-clamp: 1; flex: 1; min-width: 0; 
 table.rh.compact .rh-cell .rh-m { margin: 0; flex: 0 0 auto; }
 table.rh.compact .rh-cell .star { top: 50%; transform: translateY(-50%); right: 4px; }
 table.rh.compact .rh-cell.pick .rh-m { margin-right: 12px; }
+
+.sortnote { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.sortnote:empty { display: none; }
+.sortnote .btn { padding: 3px 9px; }

@@ -516,7 +516,7 @@ function renderFunds(main) {
           ? `<div>Your ${slot === 'index' ? 'index fund' : slot === 'etf' ? 'ETF' : `${SLOTS[slot].label.toLowerCase()} fund`}: <b>${esc(chosen.fund.name)}</b> ${chosen.pinned ? '<span class="badge">pinned</span>' : `<span class="badge good">top ranked · ${esc(filterName(S, scope, defaultIdFor(S, scope)))}</span>`}</div>${chosen.pinned ? '<button class="btn small" id="unpin">Use top-ranked instead</button>' : ''}`
           : '<div>No eligible funds with the current filters.</div>'}</div>
         <div class="toolbar"><input class="input search" id="fsearch" placeholder="Search fund or AMC…" value="${esc(fundSearch)}">
-          <span class="note" id="fcount"></span></div>
+          <span class="note" id="fcount"></span><span class="sortnote" id="fsort"></span></div>
         <div class="tablewrap" style="max-height:70vh"><table class="t" id="ftable"></table></div>
         <p class="note">Returns, risk and ratios are computed from each fund's daily NAV history (Direct-Growth plans). Expense ratio, AUM and exit load come from researched values, your Tickertape upload, or edits made here (click a fund). Past performance does not guarantee future returns.</p>
       </div>
@@ -628,6 +628,12 @@ function renderFunds(main) {
       return num(f[k], k === 'sharpe' || k === 'sortino' ? 2 : 2);
     };
     const t = document.getElementById('ftable');
+    const sortEl = document.getElementById('fsort');
+    if (fundSort.key === 'rank' && fundSort.dir > 0) sortEl.innerHTML = '';
+    else {
+      sortEl.innerHTML = `Sorted by <b>${esc(fundSort.key === 'rank' ? 'rank' : (cols.find(([k]) => k === fundSort.key) || [, fundSort.key])[1])}</b> ${fundSort.dir > 0 ? '▲' : '▼'} <button class="btn small" id="fsortreset">Sort by score</button>`;
+      sortEl.querySelector('#fsortreset').onclick = () => { fundSort = { key: 'rank', dir: 1 }; drawTable(true); };
+    }
     t.innerHTML = `<thead><tr>${cols.map(([k, l, c]) => `<th class="sortable ${c}" data-k="${k}">${l}${fundSort.key === k ? (fundSort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}<th></th></tr></thead>
       <tbody>${list.map((f) => `<tr class="${f.rank === 1 ? 'top' : ''} ${f.code === chosen.fund?.code ? 'chosen' : ''}" data-code="${f.code}">
         ${cols.map(([k, , c]) => `<td class="${c} ${k === 'name' ? 'nm' : ''}">${cell(f, k)}</td>`).join('')}

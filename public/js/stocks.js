@@ -98,7 +98,7 @@ export async function renderStocks(main, mkt, ctx) {
       <div class="card criteria" id="scrit"></div>
       <div>
         <div class="toolbar"><input class="input search" id="ssearch" placeholder="Search company…">
-          <label class="toggle"><input type="checkbox" id="sall">Show all rows</label><span class="note" id="scount"></span></div>
+          <label class="toggle"><input type="checkbox" id="sall">Show all rows</label><span class="note" id="scount"></span><span class="sortnote" id="ssort"></span></div>
         <div class="tablewrap" style="max-height:72vh"><table class="t" id="stable"></table></div>
         <p class="note">Data from your Tickertape export. Scores compare each stock's percentile on the ticked metrics within the universe you set. Not investment advice.</p>
       </div>
@@ -182,6 +182,12 @@ export async function renderStocks(main, mkt, ctx) {
     const extra = [mcapCol, priceCol, ...usable().map(([l]) => l)].filter((c, i, a) => c && a.indexOf(c) === i).slice(0, 12);
     const basketKeys = new Set((S.settings.usBasket || []).map((x) => x.key));
     const t = document.getElementById('stable');
+    const sortEl = document.getElementById('ssort');
+    if (sort.key === 'rank' && sort.dir > 0) sortEl.innerHTML = '';
+    else {
+      sortEl.innerHTML = `Sorted by <b>${esc(sort.key === 'rank' ? 'rank' : sort.key)}</b> ${sort.dir > 0 ? '▲' : '▼'} <button class="btn small" id="ssortreset">Sort by score</button>`;
+      sortEl.querySelector('#ssortreset').onclick = () => { sort = { key: 'rank', dir: 1 }; drawTable(); };
+    }
     t.innerHTML = `<thead><tr><th class="sortable r" data-k="rank">#</th><th class="sortable" data-k="${esc(nameCol)}">${esc(nameCol)}</th><th class="sortable r" data-k="score">Score</th>
       ${extra.map((c) => `<th class="sortable r" data-k="${esc(c)}" title="${esc(c)}">${esc(c.length > 18 ? c.slice(0, 17) + '…' : c)}${sort.key === c ? (sort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}${mkt === 'us' ? '<th></th>' : ''}</tr></thead>
       <tbody>${shown.map((o) => `<tr class="${o.rank === 1 ? 'top' : ''}" data-key="${esc(o.__key)}">
