@@ -1,5 +1,6 @@
 // Indian and US stock dashboards, built from the Tickertape stock screener exports.
 import { esc, num, toast, openModal, possessive } from './util.js';
+import { stockIndexTest, stockIndexOptions } from './indexes.js';
 import { metricPicker, guessGroup } from './picker.js';
 import { stockScope, viewIdFor, filterById, defaultIdFor, filterBarHTML, filterActionsHTML, wireFilterBar } from './filters.js';
 import { rankRows } from './ranking.js';
@@ -34,6 +35,8 @@ export function stockRanking(S, ds, mkt, filterId = defaultIdFor(S, stockScope(m
   const topN = saved.topN ?? 500, sectors = saved.sectors || [];
   const mcapCol = K.marketCap && numCols.includes(K.marketCap) ? K.marketCap : null;
   let rows = ds.objects;
+  const inIdx = stockIndexTest(S, mkt, saved.index || '', K.ticker, K.name || ds.columns[0].label);
+  if (inIdx) rows = rows.filter(inIdx);
   if (K.sector && sectors.length) rows = rows.filter((o) => sectors.includes(o[K.sector]));
   if (mcapCol && topN > 0) rows = [...rows].sort((a, b) => (b[mcapCol] ?? -1) - (a[mcapCol] ?? -1)).slice(0, topN);
   return { ranked: rankRows(rows, criteria), nameCol: K.name || ds.columns[0].label, tickerCol: K.ticker || null, universe: rows.length };
@@ -68,6 +71,7 @@ export async function renderStocks(main, mkt, ctx) {
     criteria: (saved.criteria || defaultCriteria(ds, numCols).criteria).map((c) => [...c]),
     topN: saved.topN ?? 500,
     sectors: [...(saved.sectors || [])],
+    index: saved.index || '',
   };
   const base = JSON.stringify(cfg);
   const dirty = () => JSON.stringify(cfg) !== base;
@@ -76,8 +80,11 @@ export async function renderStocks(main, mkt, ctx) {
   const unavailable = () => cfg.criteria.filter(([l]) => !numCols.includes(l));
   let search = '', showAll = false, sort = { key: 'rank', dir: 1 };
 
+  const idxOpts = stockIndexOptions(S, mkt, ds.objects, tickerCol, nameCol);
   const universe = () => {
     let rows = ds.objects;
+    const inIdx = stockIndexTest(S, mkt, cfg.index, tickerCol, nameCol);
+    if (inIdx) rows = rows.filter(inIdx);
     if (sectorCol && cfg.sectors.length) rows = rows.filter((o) => cfg.sectors.includes(o[sectorCol]));
     if (mcapCol && cfg.topN > 0) rows = [...rows].sort((a, b) => (b[mcapCol] ?? -1) - (a[mcapCol] ?? -1)).slice(0, cfg.topN);
     return rows;
@@ -122,6 +129,9 @@ export async function renderStocks(main, mkt, ctx) {
           <button class="btn small" data-drop="${i}" style="flex:0 0 auto">Remove</button></div>`).join('')}</div>` : ''}
       ${defaults.missing.length ? `<p class="note warn">Default metrics not in your data (left out): ${esc(defaults.missing.join(', '))}. Match them on the Data page if the column was renamed.</p>` : ''}
       <div class="filterbox"><div class="fb-head"><span class="crit-group" style="margin:0">Filters</span><button type="button" class="btn small ghost" id="clearfilters" title="All stocks, all sectors">Clear filters</button></div>
+        ${idxOpts.length || cfg.index ? `<div style="margin-bottom:10px"><label class="f">Index</label><select class="input" id="idxsel"><option value="">All stocks</option>${idxOpts.map(([k, n]) => `<option value="${esc(k)}" ${cfg.index === k ? 'selected' : ''}>${esc(k)} (${n})</option>`).join('')}${cfg.index && !idxOpts.some(([k]) => k === cfg.index) ? `<option value="${esc(cfg.index)}" selected>${esc(cfg.index)} (none in this data)</option>` : ''}</select>
+          ${tickerCol ? '' : '<p class="note warn" style="margin:4px 0 0">No ticker column mapped, so only Nifty 50 can be matched (by name). Map the Ticker column on the Data page.</p>'}</div>`
+        : `<p class="note" style="margin:0 0 10px">Index filter: the member lists arrive with the next daily data refresh${tickerCol ? '' : ', and need the Ticker column mapped on the Data page'}.</p>`}
         ${mcapCol ? `<div><label class="f">Universe: top N by market cap <span class="muted">(0 = all)</span></label><input class="input num" id="topn" type="number" min="0" step="50" value="${cfg.topN}"></div>` : '<p class="note warn">No market cap column mapped, so the universe is all stocks.</p>'}
         ${sectors.length ? `<div style="margin-top:10px"><label class="f">Sectors</label><select class="input" id="secsel"><option value="">${cfg.sectors.length ? '+ Add another sector…' : 'All sectors · pick one to filter…'}</option>${sectors.filter((x) => !cfg.sectors.includes(x)).map((x) => `<option>${esc(x)}</option>`).join('')}</select>
           ${cfg.sectors.length ? `<div class="chips" style="margin-top:6px">${cfg.sectors.map((x, i) => `<span class="chip">${esc(x)}<button data-sec="${i}" aria-label="Remove">×</button></span>`).join('')}</div>` : ''}</div>` : ''}
@@ -146,7 +156,8 @@ export async function renderStocks(main, mkt, ctx) {
       wireFilterBar(panel, S, { scope, saveSettings, cfg: () => JSON.parse(JSON.stringify(cfg)), dirty, rerender: () => renderStocks(main, mkt, ctx), pageLabel: LABEL[mkt] });
     };
     upd();
-    document.getElementById('clearfilters').onclick = () => { cfg.topN = 0; cfg.sectors = []; drawCriteria(); drawTable(); };
+    document.getElementById('clearfilters').onclick = () => { cfg.topN = 0; cfg.sectors = []; cfg.index = ''; drawCriteria(); drawTable(); };
+    panel.querySelector('#idxsel')?.addEventListener('change', (e) => { cfg.index = e.target.value; picker.refresh(); drawTable(); upd(); });
     panel.querySelector('#topn')?.addEventListener('change', (e) => { cfg.topN = Number(e.target.value) || 0; picker.refresh(); drawTable(); upd(); });
     panel.querySelectorAll('[data-drop]').forEach((b) => (b.onclick = () => { const l = gone[+b.dataset.drop][0]; cfg.criteria = cfg.criteria.filter(([x]) => x !== l); drawCriteria(); drawTable(); }));
     panel.querySelectorAll('[data-swap]').forEach((sel) => (sel.onchange = () => {

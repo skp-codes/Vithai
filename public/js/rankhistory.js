@@ -4,6 +4,7 @@
 // Older months can be added from old Tickertape exports on the Data page.
 import { api, esc, num, monthLabel, thisMonth, toast } from './util.js';
 import { loadDataset, loadArchive, companyKey, mfFactsRows } from './tickertape.js';
+import { fundInIndex, fundSubOk } from './indexes.js';
 import { rankFunds } from './ranking.js';
 import { nameKey, cleanName, tidyFundName } from './names.js';
 import { stockRanking } from './stocks.js';
@@ -93,7 +94,7 @@ export function fundSnapshotAsOf(ctx, slot, month, hist, tt = null, src = '') {
     return o;
   });
   const eligible = rows.filter((f) => !ctx.isExcluded(f) && (f.ageYears ?? 0) >= cfg.minAge
-    && (!cfg.sub.length || cfg.sub.some((x) => f.category.toLowerCase().includes(x.toLowerCase()))));
+    && fundSubOk(f, cfg) && fundInIndex(f, cfg.index));
   const ranked = rankFunds(eligible, cfg.criteria, ctx.TT_METRICS());
   return { month, scope, filterId: id, filterName: filterName(S, scope, id), dataAsOf: hist.asOf || '', universe: eligible.length, backfilled: true, rebuilt: tt ? 'export' : 'nav', pick: '', src,
     rows: ranked.filter((f) => f.score !== null).slice(0, 10).map((f) => ({ id: String(f.code), name: shortFund(f.name), score: f.score })) };

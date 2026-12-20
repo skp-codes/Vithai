@@ -65,6 +65,7 @@ async function route(request, env, url) {
   if (p === '/api/auth/logout' && m === 'POST') return logout(request, env);
   if (p === '/api/admin/ingest' && m === 'POST') return ingest(request, env);
   if (p === '/api/admin/ingest-history' && m === 'POST') return ingestHistory(request, env);
+  if (p === '/api/admin/ingest-indexes' && m === 'POST') return ingestIndexes(request, env);
 
   // signed in
   const me = await currentUser(request, env);
@@ -457,7 +458,7 @@ async function getFunds(env, me) {
   const [schemes, facts, meta] = await env.DB.batch([
     env.DB.prepare('SELECT code, name, amc, category, slot, nav, nav_date, metrics FROM schemes'),
     env.DB.prepare('SELECT code, source, data, updated_at FROM fund_facts'),
-    env.DB.prepare('SELECT key, value FROM meta WHERE key IN (?, ?, ?)').bind('lastRefresh', `tickertapeUploadedAt:${hid}`, `tickertape:${hid}`),
+    env.DB.prepare('SELECT key, value FROM meta WHERE key IN (?, ?, ?, ?)').bind('lastRefresh', `tickertapeUploadedAt:${hid}`, `tickertape:${hid}`, 'indexMembers'),
   ]);
   const raw = Object.fromEntries(meta.results.map((r) => [r.key, r.value]));
   const metaMap = { lastRefresh: raw.lastRefresh, tickertapeUploadedAt: raw[`tickertapeUploadedAt:${hid}`] };
@@ -489,7 +490,7 @@ async function getFunds(env, me) {
     };
   });
   metaMap.tickertapeMatched = matched;
-  return json({ funds, meta: metaMap });
+  return json({ funds, meta: metaMap, indexMembers: raw.indexMembers ? JSON.parse(raw.indexMembers) : { in: {}, us: {} } });
 }
 
 const FACT_FIELDS = ['expenseRatio', 'aum', 'exitLoad', 'exitLoadText', 'status', 'notes', 'asOf'];
@@ -553,6 +554,23 @@ async function ingestHistory(request, env) {
   await env.DB.prepare(`INSERT INTO fund_history (month, data, updated_at) VALUES (?, ?, datetime('now'))
     ON CONFLICT(month) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`).bind(b.month, data).run();
   return json({ ok: true, month: b.month, funds: Object.keys(funds).length });
+}
+
+// Index member lists (symbols) for the stock pages' Index filter. Lists missing from a run keep the last good copy.
+async function ingestIndexes(request, env) {
+  const auth = request.headers.get('authorization') || '';
+  if (!env.INGEST_TOKEN || !safeEqual(auth, `Bearer ${env.INGEST_TOKEN}`)) throw new HttpError(401, 'Bad ingest token');
+  const b = await body(request);
+  const row = await env.DB.prepare("SELECT value FROM meta WHERE key = 'indexMembers'").first();
+  const cur = row ? JSON.parse(row.value) : { in: {}, us: {} };
+  for (const mkt of ['in', 'us']) {
+    for (const [name, syms] of Object.entries(b[mkt] || {}).slice(0, 40)) {
+      if (Array.isArray(syms) && syms.length) cur[mkt][str(name, 60)] = syms.slice(0, 1200).map((x) => str(x, 20)).filter(Boolean);
+    }
+  }
+  cur.asOf = str(b.asOf, 40);
+  await env.DB.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('indexMembers', ?)").bind(JSON.stringify(cur)).run();
+  return json({ ok: true });
 }
 
 async function ingest(request, env) {

@@ -8,6 +8,7 @@ import { ACCENTS, MODES, applyTheme, themeNow } from './theme.js';
 import { renderHistory, captureRankHistory, ttOverrides, syncFromArchives } from './rankhistory.js';
 import { fundScope, stockScope, filtersFor, filterById, defaultIdFor, viewIdFor, setViewing, filterBarHTML, filterActionsHTML, wireFilterBar, nameModal, patchFilters, patchDefault, newFilterId, migrateLegacy, filterName } from './filters.js';
 import { nameKey, cleanName } from './names.js';
+import { fundIndexOptions, fundIndexLabel, fundInIndex, fundSubOk } from './indexes.js';
 import { guessDir } from './stocks.js';
 import { KINDS, readExport, mergeParts, toDataset, uploadDataset, loadDataset, clearDatasetCache, mfFactsRows, niftyPricesFrom, saveMfFacts, autoMap, keyFieldsFor, defaultLabel, getColumnMap, saveColumnMap, withObjects, uploadArchive } from './tickertape.js';
 
@@ -76,6 +77,7 @@ async function loadData() {
   S.funds = f.funds.map(flattenFacts);
   S.meta = f.meta || {};
   S.nifty = n.stocks;
+  S.indexMembers = f.indexMembers || { in: {}, us: {} };
   await migrateLegacy(S, saveSettings);
   await attachTickertape();
   S.loaded = true;
@@ -354,13 +356,13 @@ function drawMyFilters(card) {
 // ---------------------------------------------------------------- ranking helpers
 function slotDefault(slot) {
   const d = DEFAULT_CRITERIA[slot];
-  return { minAge: d.minAge, sub: d.sub, criteria: d.criteria, hideClosed: true };
+  return { minAge: d.minAge, sub: d.sub, criteria: d.criteria, hideClosed: true, index: '' };
 }
 // The config for a fund section under a given filter id ('vithai' or one of yours); default = the page's default filter
 function slotConfig(slot, id = defaultIdFor(S, fundScope(slot))) {
   const d = slotDefault(slot);
   const o = id === 'vithai' ? {} : filterById(S, fundScope(slot), id)?.cfg || {};
-  return { minAge: o.minAge ?? d.minAge, sub: [...(o.sub ?? d.sub)], criteria: (o.criteria ?? d.criteria).map((c) => [...c]), hideClosed: o.hideClosed ?? d.hideClosed };
+  return { minAge: o.minAge ?? d.minAge, sub: [...(o.sub ?? d.sub)], criteria: (o.criteria ?? d.criteria).map((c) => [...c]), hideClosed: o.hideClosed ?? d.hideClosed, index: o.index ?? d.index };
 }
 const isExcluded = (f) => (S.settings.excludedAmcs || []).some((a) => f.amc.toLowerCase() === a.toLowerCase());
 
@@ -368,7 +370,8 @@ function eligibleFunds(slot, cfg = slotConfig(slot)) {
   return S.funds.filter((f) => f.slot === slot
     && !isExcluded(f)
     && (f.ageYears ?? 0) >= cfg.minAge
-    && (!cfg.sub.length || cfg.sub.some((s) => f.category.toLowerCase().includes(s.toLowerCase())))
+    && fundSubOk(f, cfg)
+    && fundInIndex(f, cfg.index)
     && !(cfg.hideClosed && /closed|paused|suspend/i.test(f.facts?.status || '')));
 }
 
@@ -545,6 +548,12 @@ function renderFunds(main) {
           <div style="flex:0 0 130px"><label class="f">Minimum age (yrs)</label><input class="input num" id="minage" type="number" min="0" step="1" value="${cfg.minAge}"></div>
           <label class="toggle" style="flex:1 1 200px;margin-bottom:8px"><input type="checkbox" id="hideclosed" ${cfg.hideClosed ? 'checked' : ''}>Hide funds closed to new SIPs</label></div>
         ${subs ? `<div class="chips">${subs.map((x) => `<label class="pill ${cfg.sub.includes(x) ? 'on' : ''}"><input type="checkbox" class="subchk" value="${x}" ${cfg.sub.includes(x) ? 'checked' : ''}>${x}</label>`).join('')}</div>` : ''}
+        ${(() => {
+          const opts = fundIndexOptions(S.funds, slot), lab = fundIndexLabel(slot);
+          if (!opts.length && !cfg.index) return slot === 'index' || slot === 'etf' ? '' : `<p class="note" style="margin:10px 0 0">${lab} filter: load your Tickertape mutual fund export (with its Benchmark column) on the <a href="#/data">Data</a> page.</p>`;
+          return `<div style="margin-top:10px"><label class="f">${lab}</label><select class="input" id="idxsel"><option value="">${slot === 'index' || slot === 'etf' ? 'Any index' : 'Any benchmark'}</option>${opts.map(([k, n]) => `<option value="${esc(k)}" ${cfg.index === k ? 'selected' : ''}>${esc(k)} (${n})</option>`).join('')}${cfg.index && !opts.some(([k]) => k === cfg.index) ? `<option value="${esc(cfg.index)}" selected>${esc(cfg.index)} (none now)</option>` : ''}</select>
+            ${slot === 'index' || slot === 'etf' ? '<p class="note" style="margin:4px 0 0">Picking one index overrides the groups above.</p>' : `<p class="note" style="margin:4px 0 0">From your Tickertape upload; funds it didn't match have no benchmark and are left out when you pick one.</p>`}</div>`;
+        })()}
       </div>
       <div class="crit-group">Scoring on</div>
       <div id="mpick"></div>
@@ -569,15 +578,16 @@ function renderFunds(main) {
       wireFilterBar(panel, S, { scope, saveSettings, cfg: () => JSON.parse(JSON.stringify(cfg)), dirty, rerender: () => renderFunds(main), pageLabel: `${SLOTS[slot].label} funds` });
     };
     upd();
-    document.getElementById('clearfilters').onclick = () => { cfg.minAge = 0; cfg.hideClosed = false; if (subs) cfg.sub = [...subs]; drawCriteria(); drawTable(true); };
+    document.getElementById('clearfilters').onclick = () => { cfg.minAge = 0; cfg.hideClosed = false; cfg.index = ''; if (subs) cfg.sub = [...subs]; drawCriteria(); drawTable(true); };
     const filters = () => {
       cfg.minAge = Number(document.getElementById('minage').value) || 0;
       cfg.hideClosed = document.getElementById('hideclosed').checked;
       if (subs) cfg.sub = [...panel.querySelectorAll('.subchk:checked')].map((c) => c.value);
+      const ix = document.getElementById('idxsel'); if (ix) cfg.index = ix.value;
       panel.querySelectorAll('.pill').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
       picker.refresh(); drawTable(true); upd();
     };
-    panel.querySelectorAll('#minage, #hideclosed, .subchk').forEach((i) => (i.onchange = filters));
+    panel.querySelectorAll('#minage, #hideclosed, .subchk, #idxsel').forEach((i) => (i.onchange = filters));
     document.getElementById('dropgone')?.addEventListener('click', () => { cfg.criteria = cfg.criteria.filter(([k]) => !gone.includes(k)); drawCriteria(); drawTable(true); });
   }
 
@@ -587,13 +597,15 @@ function renderFunds(main) {
     const all = S.funds.filter((f) => f.slot === slot), why = [];
     const nEx = all.filter(isExcluded).length, rest = all.filter((f) => !isExcluded(f));
     const nYoung = rest.filter((f) => (f.ageYears ?? 0) < cfg.minAge).length;
-    const nSub = rest.filter((f) => (f.ageYears ?? 0) >= cfg.minAge && cfg.sub.length && !cfg.sub.some((x) => f.category.toLowerCase().includes(x.toLowerCase()))).length;
-    const nClosed = all.length - nEx - nYoung - nSub - rows.length;
+    const nSub = rest.filter((f) => (f.ageYears ?? 0) >= cfg.minAge && !fundSubOk(f, cfg)).length;
+    const nIdx = rest.filter((f) => (f.ageYears ?? 0) >= cfg.minAge && fundSubOk(f, cfg) && !fundInIndex(f, cfg.index)).length;
+    const nClosed = all.length - nEx - nYoung - nSub - nIdx - rows.length;
     if (nYoung) why.push(`${nYoung} younger than ${cfg.minAge} year${cfg.minAge === 1 ? '' : 's'}`);
     if (nSub) why.push(`${nSub} outside ${cfg.sub.join(' / ')}`);
+    if (nIdx) why.push(`${nIdx} ${slot === 'index' || slot === 'etf' ? 'tracking another index' : `without ${cfg.index} as benchmark`}`);
     if (nClosed > 0) why.push(`${nClosed} closed to new money`);
     if (nEx) why.push(`${nEx} from AMCs you excluded`);
-    document.getElementById('fcount').innerHTML = `${rows.length} of ${all.length} funds ranked${why.length ? ` · not shown: ${why.join(', ')}${nYoung || nSub || nClosed > 0 ? ' (change the filters, or Clear filters, to include them)' : ''}` : ''}`;
+    document.getElementById('fcount').innerHTML = `${rows.length} of ${all.length} funds ranked${why.length ? ` · not shown: ${why.join(', ')}${nYoung || nSub || nIdx || nClosed > 0 ? ' (change the filters, or Clear filters, to include them)' : ''}` : ''}`;
     const q = fundSearch.toLowerCase();
     let list = rows.filter((f) => !q || f.name.toLowerCase().includes(q) || f.amc.toLowerCase().includes(q));
     if (fundSort.key !== 'rank') list = [...list].sort((a, b) => ((a[fundSort.key] ?? -Infinity) > (b[fundSort.key] ?? -Infinity) ? 1 : -1) * fundSort.dir);

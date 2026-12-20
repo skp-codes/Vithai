@@ -64,6 +64,57 @@ export function indexGroup(label) {
 }
 const isDirectGrowth = (name) => /direct/i.test(name) && /growth/i.test(name) && !/idcw|dividend|bonus|payout/i.test(name);
 
+// Index member lists for the stock pages' "Index" filter
+const NSE_INDICES = {
+  'Nifty 50': 'ind_nifty50list.csv', 'Nifty Next 50': 'ind_niftynext50list.csv', 'Nifty 100': 'ind_nifty100list.csv',
+  'Nifty 200': 'ind_nifty200list.csv', 'Nifty 500': 'ind_nifty500list.csv', 'Nifty Midcap 150': 'ind_niftymidcap150list.csv',
+  'Nifty Smallcap 250': 'ind_niftysmallcap250list.csv', 'Nifty LargeMidcap 250': 'ind_niftylargemidcap250list.csv',
+  'Nifty Bank': 'ind_niftybanklist.csv', 'Nifty IT': 'ind_niftyitlist.csv',
+};
+const US_INDICES = { 'S&P 500': 'List_of_S%26P_500_companies', 'Nasdaq-100': 'Nasdaq-100', 'Dow Jones 30': 'Dow_Jones_Industrial_Average' };
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+
+// The "Symbol" column of an NSE constituents CSV
+export function symbolsFromCsv(text) {
+  const lines = String(text).trim().split(/\r?\n/);
+  const head = lines[0].split(',').map((h) => h.trim().replace(/^"|"$/g, '').toLowerCase());
+  const i = head.indexOf('symbol');
+  if (i < 0) return [];
+  return lines.slice(1).map((l) => (l.split(',')[i] || '').trim().replace(/^"|"$/g, '')).filter(Boolean);
+}
+// The ticker column of the Wikipedia table with id="constituents"
+export function symbolsFromWikiTable(html) {
+  const m = String(html).match(/<table[^>]*id="constituents"[^>]*>([\s\S]*?)<\/table>/i);
+  if (!m) return [];
+  const text = (c) => c.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#160;|&nbsp;/g, ' ').trim();
+  const rows = m[1].split(/<tr[^>]*>/i).slice(1).map((r) => r.split(/<t[hd][^>]*>/i).slice(1).map(text));
+  const head = rows.find((r) => r.some((c) => /^(symbol|ticker)/i.test(c)));
+  if (!head) return [];
+  const i = head.findIndex((c) => /^(symbol|ticker)/i.test(c));
+  return rows.filter((r) => r !== head && r[i] && /^[A-Z][A-Z0-9.\-]{0,6}$/.test(r[i])).map((r) => r[i]);
+}
+async function getText(url) {
+  const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: '*/*' } });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.text();
+}
+async function indexMembers() {
+  const out = { in: {}, us: {} };
+  for (const [name, file] of Object.entries(NSE_INDICES)) {
+    for (const host of ['https://www.niftyindices.com', 'https://niftyindices.com']) {
+      try { const syms = symbolsFromCsv(await getText(`${host}/IndexConstituent/${file}`)); if (syms.length) { out.in[name] = syms; break; } } catch { /* try the next host */ }
+    }
+    await sleep(300);
+  }
+  for (const [name, page] of Object.entries(US_INDICES)) {
+    try { const syms = symbolsFromWikiTable(await getText(`https://en.wikipedia.org/wiki/${page}`)); if (syms.length) out.us[name] = syms; } catch { /* keep last time's list */ }
+  }
+  if (!out.us['S&P 500']) {
+    try { const syms = symbolsFromCsv(await getText('https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv')); if (syms.length) out.us['S&P 500'] = syms; } catch { /* none */ }
+  }
+  return out;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function getJSON(url, tries = 5) {
@@ -184,7 +235,12 @@ async function main() {
   }
   if (HISTORY) console.log(`Worked out month-end figures for ${history.length} past months (${history.map((h) => h.month).at(-1)} to ${history[0]?.month}).`);
 
-  const payload = { generatedAt: new Date().toISOString(), schemes: rows, seedFacts: facts, history };
+  console.log('Fetching index member lists…');
+  const indexes = await indexMembers();
+  console.log(`  India: ${Object.entries(indexes.in).map(([k, v]) => `${k} ${v.length}`).join(', ') || 'none'}`);
+  console.log(`  US: ${Object.entries(indexes.us).map(([k, v]) => `${k} ${v.length}`).join(', ') || 'none'}`);
+
+  const payload = { generatedAt: new Date().toISOString(), schemes: rows, seedFacts: facts, history, indexes };
   console.log(`Computed metrics for ${rows.length} schemes (${facts.length} with seed facts).`);
 
   if (OUT) {
@@ -210,6 +266,12 @@ async function main() {
     if (!res.ok) { console.warn(`  month-end figures for ${h.month} not saved: HTTP ${res.status} ${await res.text()} (run the database update?)`); break; }
   }
   if (history.length) console.log(`  month-end figures uploaded for ${history.length} months`);
+  if (Object.keys(indexes.in).length || Object.keys(indexes.us).length) {
+    const res = await fetch(`${base.replace(/\/$/, '')}/api/admin/ingest-indexes`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ asOf: payload.generatedAt, ...indexes }),
+    });
+    console.log(res.ok ? '  index member lists uploaded' : `  index member lists not saved: HTTP ${res.status}`);
+  }
   console.log('Done.');
 }
 
