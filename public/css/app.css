@@ -467,3 +467,4 @@ table.rh.compact .rh-cell.pick .rh-m { margin-right: 12px; }
 .sortnote:empty { display: none; }
 .sortnote .btn { padding: 3px 9px; }
 .filterbox .fb-head { flex-wrap: wrap; gap: 6px; }
+table.t tr.pickrow td { border-bottom: 2px solid var(--accent); }

@@ -614,6 +614,13 @@ function renderFunds(main) {
     let list = rows.filter((f) => !q || f.name.toLowerCase().includes(q) || f.amc.toLowerCase().includes(q));
     if (fundSort.key !== 'rank') list = [...list].sort((a, b) => ((a[fundSort.key] ?? -Infinity) > (b[fundSort.key] ?? -Infinity) ? 1 : -1) * fundSort.dir);
     else if (fundSort.dir < 0) list = [...list].reverse();
+    // In score order, your pick sits at the top, then the ranked list (it's shown even when this filter leaves it out)
+    const pickCode = chosen.fund?.code;
+    if (pickCode && fundSort.key === 'rank' && fundSort.dir > 0 && !q) {
+      const i = list.findIndex((f) => f.code === pickCode);
+      const pickRow = i >= 0 ? list[i] : { ...S.funds.find((f) => f.code === pickCode), rank: null, score: null, outside: true };
+      if (pickRow.code) list = [pickRow, ...list.filter((f) => f.code !== pickCode)];
+    }
     const cols = [
       ['rank', '#', 'r'], ['name', 'Fund', ''], ['score', 'Score', 'r'],
       ...(['gold', 'index', 'etf'].includes(slot) ? [['trackingError', 'Track. err %', 'r']] : []),
@@ -623,8 +630,8 @@ function renderFunds(main) {
       ...cfg.criteria.filter(([k]) => TT_METRICS[k]).map(([k]) => [k, TT_METRICS[k].label, 'r']),
     ];
     const cell = (f, k) => {
-      if (k === 'rank') return `<span class="rank">${f.rank}</span>`;
-      if (k === 'name') return `${esc(f.name)}${f.code === chosen.fund?.code ? ' <span class="badge good">your pick</span>' : ''}${/closed|paused|suspend/i.test(f.facts?.status || '') ? ' <span class="badge bad">closed</span>' : ''}<span class="a">${esc(f.amc)}${f.index ? ` · tracks ${esc(f.index)}` : ''}</span>`;
+      if (k === 'rank') return `<span class="rank">${f.rank ?? '–'}</span>`;
+      if (k === 'name') return `${esc(f.name)}${f.code === chosen.fund?.code ? ` <span class="badge good">your pick</span>${f.outside ? ' <span class="badge">not in this filter</span>' : ''}` : ''}${/closed|paused|suspend/i.test(f.facts?.status || '') ? ' <span class="badge bad">closed</span>' : ''}<span class="a">${esc(f.amc)}${f.index ? ` · tracks ${esc(f.index)}` : ''}</span>`;
       if (k === 'score') return f.score === null ? '–' : `${num(f.score, 1)}<span class="score-bar"><i style="width:${f.score}%"></i></span>${f.coverage < 0.75 ? ` <span class="badge" title="Has ${Math.round(f.coverage * 100)}% of the criteria data">${Math.round(f.coverage * 100)}%</span>` : ''}`;
       if (k === 'aum') return f[k] === null ? '–' : num(f[k], 0);
       if (k === 'ageYears') return num(f[k], 1);
@@ -639,7 +646,7 @@ function renderFunds(main) {
       sortEl.querySelector('#fsortreset').onclick = () => { fundSort = { key: 'rank', dir: 1 }; drawTable(true); };
     }
     t.innerHTML = `<thead><tr>${cols.map(([k, l, c]) => `<th class="sortable ${c}" data-k="${k}">${l}${fundSort.key === k ? (fundSort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}<th></th></tr></thead>
-      <tbody>${list.map((f) => `<tr class="${f.rank === 1 ? 'top' : ''} ${f.code === chosen.fund?.code ? 'chosen' : ''}" data-code="${f.code}">
+      <tbody>${list.map((f, i) => `<tr class="${f.rank === 1 ? 'top' : ''} ${f.code === chosen.fund?.code ? 'chosen' : ''} ${i === 0 && f.code === pickCode && list[1] && fundSort.key === 'rank' && fundSort.dir > 0 && !q ? 'pickrow' : ''}" data-code="${f.code}">
         ${cols.map(([k, , c]) => `<td class="${c} ${k === 'name' ? 'nm' : ''}">${cell(f, k)}</td>`).join('')}
         <td><button class="btn small" data-pick="${f.code}">${f.code === S.settings.picks?.[slot] ? 'Pinned' : 'Use'}</button></td></tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="muted">No funds match.</td></tr>`}</tbody>`;
     t.querySelectorAll('th.sortable').forEach((th) => (th.onclick = () => {
