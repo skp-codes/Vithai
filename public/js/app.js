@@ -543,7 +543,7 @@ function renderFunds(main) {
     delete panel.dataset.fstate;
     panel.innerHTML = `<h3>Ranking criteria</h3><div id="fbarwrap"></div>
       <p class="sub">Each fund's score is the weighted average of its percentile on each metric you add. Funds missing a metric are scored on the rest.</p>
-      <div class="filterbox"><div class="fb-head"><span class="crit-group" style="margin:0">Filters</span><button type="button" class="btn small ghost" id="clearfilters" title="Show every fund: no minimum age, all sub-categories, include closed funds">Clear filters</button></div>
+      <div class="filterbox"><div class="fb-head"><span class="crit-group" style="margin:0">Filters</span><span class="row tight" style="flex:0 0 auto"><button type="button" class="btn small ghost" id="freset" style="display:none" title="Back to this filter's saved settings">↺ Reset</button><button type="button" class="btn small ghost" id="clearfilters" title="Show every fund: no minimum age, all sub-categories, include closed funds">Clear filters</button></span></div>
         <div class="row tight" style="align-items:flex-end;flex-wrap:wrap">
           <div style="flex:0 0 130px"><label class="f">Minimum age (yrs)</label><input class="input num" id="minage" type="number" min="0" step="1" value="${cfg.minAge}"></div>
           <label class="toggle" style="flex:1 1 200px;margin-bottom:8px"><input type="checkbox" id="hideclosed" ${cfg.hideClosed ? 'checked' : ''}>Hide funds closed to new SIPs</label></div>
@@ -569,6 +569,9 @@ function renderFunds(main) {
       onChange: (sel) => { cfg.criteria = [...sel.map(({ key, w, d }) => (d !== metricOf(key).dir ? [key, w, d] : [key, w])), ...keepGone()]; drawTable(true); upd(); },
     });
     const upd = () => {
+      const rb = panel.querySelector('#freset');
+      rb.style.display = dirty() ? '' : 'none';
+      rb.textContent = '↺ Reset'; rb.title = `Back to ${filterName(S, scope, viewIdFor(S, scope))}'s settings`;
       // only redraw when the state shown changes, so a click isn't lost to a redraw mid-click
       const bar = filterBarHTML(S, scope, dirty()), acts = filterActionsHTML(S, scope, dirty());
       if (panel.dataset.fstate === bar + acts) return;
@@ -577,8 +580,9 @@ function renderFunds(main) {
       panel.querySelector('#factwrap').innerHTML = acts;
       wireFilterBar(panel, S, { scope, saveSettings, cfg: () => JSON.parse(JSON.stringify(cfg)), dirty, rerender: () => renderFunds(main), pageLabel: `${SLOTS[slot].label} funds` });
     };
+    panel.querySelector('#freset').onclick = () => renderFunds(main);
     upd();
-    document.getElementById('clearfilters').onclick = () => { cfg.minAge = 0; cfg.hideClosed = false; cfg.index = ''; if (subs) cfg.sub = [...subs]; drawCriteria(); drawTable(true); };
+    document.getElementById('clearfilters').onclick = () => { cfg.minAge = 0; cfg.hideClosed = false; cfg.index = ''; if (subs) cfg.sub = [...subs]; drawCriteria(); drawTable(true); upd(); };
     const filters = () => {
       cfg.minAge = Number(document.getElementById('minage').value) || 0;
       cfg.hideClosed = document.getElementById('hideclosed').checked;

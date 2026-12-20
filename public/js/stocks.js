@@ -2,7 +2,7 @@
 import { esc, num, toast, openModal, possessive } from './util.js';
 import { stockIndexTest, stockIndexOptions } from './indexes.js';
 import { metricPicker, guessGroup } from './picker.js';
-import { stockScope, viewIdFor, filterById, defaultIdFor, filterBarHTML, filterActionsHTML, wireFilterBar } from './filters.js';
+import { stockScope, viewIdFor, filterById, defaultIdFor, filterBarHTML, filterActionsHTML, wireFilterBar, filterName } from './filters.js';
 import { rankRows } from './ranking.js';
 import { loadDataset, companyKey, keyFieldsFor } from './tickertape.js';
 
@@ -128,7 +128,7 @@ export async function renderStocks(main, mkt, ctx) {
           <select class="input" data-swap="${i}" style="padding:3px 6px;font-size:12px"><option value="">Use another column instead…</option>${numCols.map((c) => `<option>${esc(c)}</option>`).join('')}</select>
           <button class="btn small" data-drop="${i}" style="flex:0 0 auto">Remove</button></div>`).join('')}</div>` : ''}
       ${defaults.missing.length ? `<p class="note warn">Default metrics not in your data (left out): ${esc(defaults.missing.join(', '))}. Match them on the Data page if the column was renamed.</p>` : ''}
-      <div class="filterbox"><div class="fb-head"><span class="crit-group" style="margin:0">Filters</span><button type="button" class="btn small ghost" id="clearfilters" title="All stocks, all sectors">Clear filters</button></div>
+      <div class="filterbox"><div class="fb-head"><span class="crit-group" style="margin:0">Filters</span><span class="row tight" style="flex:0 0 auto"><button type="button" class="btn small ghost" id="freset" style="display:none" title="Back to this filter's saved settings">↺ Reset</button><button type="button" class="btn small ghost" id="clearfilters" title="All stocks, all sectors">Clear filters</button></span></div>
         ${idxOpts.length || cfg.index ? `<div style="margin-bottom:10px"><label class="f">Index</label><select class="input" id="idxsel"><option value="">All stocks</option>${idxOpts.map(([k, n]) => `<option value="${esc(k)}" ${cfg.index === k ? 'selected' : ''}>${esc(k)} (${n})</option>`).join('')}${cfg.index && !idxOpts.some(([k]) => k === cfg.index) ? `<option value="${esc(cfg.index)}" selected>${esc(cfg.index)} (none in this data)</option>` : ''}</select>
           ${tickerCol ? '' : '<p class="note warn" style="margin:4px 0 0">No ticker column mapped, so only Nifty 50 can be matched (by name). Map the Ticker column on the Data page.</p>'}</div>`
         : `<p class="note" style="margin:0 0 10px">Index filter: the member lists arrive with the next daily data refresh${tickerCol ? '' : ', and need the Ticker column mapped on the Data page'}.</p>`}
@@ -147,6 +147,9 @@ export async function renderStocks(main, mkt, ctx) {
       onChange: (sel) => { const g = unavailable(); cfg.criteria = [...sel.map((x) => [x.key, x.w, x.d]), ...g]; drawTable(); upd(); },
     });
     const upd = () => {
+      const rb = panel.querySelector('#freset');
+      rb.style.display = dirty() ? '' : 'none';
+      rb.textContent = '↺ Reset'; rb.title = `Back to ${filterName(S, scope, viewIdFor(S, scope))}'s settings`;
       // only redraw when the state shown changes, so a click isn't lost to a redraw mid-click
       const bar = filterBarHTML(S, scope, dirty()), acts = filterActionsHTML(S, scope, dirty());
       if (panel.dataset.fstate === bar + acts) return;
@@ -155,6 +158,7 @@ export async function renderStocks(main, mkt, ctx) {
       panel.querySelector('#factwrap').innerHTML = acts;
       wireFilterBar(panel, S, { scope, saveSettings, cfg: () => JSON.parse(JSON.stringify(cfg)), dirty, rerender: () => renderStocks(main, mkt, ctx), pageLabel: LABEL[mkt] });
     };
+    panel.querySelector('#freset').onclick = () => renderStocks(main, mkt, ctx);
     upd();
     document.getElementById('clearfilters').onclick = () => { cfg.topN = 0; cfg.sectors = []; cfg.index = ''; drawCriteria(); drawTable(); };
     panel.querySelector('#idxsel')?.addEventListener('change', (e) => { cfg.index = e.target.value; picker.refresh(); drawTable(); upd(); });

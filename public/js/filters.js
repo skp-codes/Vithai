@@ -73,7 +73,7 @@ export function filterActionsHTML(S, scope, dirty) {
   return `<div class="row tight" style="margin-top:14px;flex-wrap:wrap">
     ${view !== 'vithai' ? `<button class="btn primary" id="fsave" ${dirty ? '' : 'disabled'}>Save changes</button>` : ''}
     <button class="btn ${view === 'vithai' && dirty ? 'primary' : ''}" id="fsaveas">Save as new filter…</button>
-    ${dirty ? '<button class="btn ghost" id="fundo">Undo changes</button>' : ''}</div>`;
+    ${dirty ? `<button class="btn ghost" id="fundo">↺ Reset to ${esc(filterName(S, scope, view))}</button>` : ''}</div>`;
 }
 
 export function wireFilterBar(root, S, o) {
