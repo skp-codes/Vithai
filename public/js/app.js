@@ -512,7 +512,7 @@ function renderFunds(main) {
           ? `<div>Your ${SLOTS[slot].label.toLowerCase()} fund: <b>${esc(chosen.fund.name)}</b> ${chosen.pinned ? '<span class="badge">pinned</span>' : `<span class="badge good">top ranked · ${esc(filterName(S, scope, defaultIdFor(S, scope)))}</span>`}</div>${chosen.pinned ? '<button class="btn small" id="unpin">Use top-ranked instead</button>' : ''}`
           : '<div>No eligible funds with the current filters.</div>'}</div>
         <div class="toolbar"><input class="input search" id="fsearch" placeholder="Search fund or AMC…" value="${esc(fundSearch)}">
-          <span class="note">${ranked.length} funds ranked${S.settings.excludedAmcs?.length ? ` · ${S.funds.filter((f) => f.slot === slot && isExcluded(f)).length} hidden by your exclusions` : ''}</span></div>
+          <span class="note" id="fcount"></span></div>
         <div class="tablewrap" style="max-height:70vh"><table class="t" id="ftable"></table></div>
         <p class="note">Returns, risk and ratios are computed from each fund's daily NAV history (Direct-Growth plans). Expense ratio, AUM and exit load come from researched values, your Tickertape upload, or edits made here (click a fund). Past performance does not guarantee future returns.</p>
       </div>
@@ -582,6 +582,17 @@ function renderFunds(main) {
 
   function drawTable(fromCriteria) {
     const rows = fromCriteria ? rankFunds(eligibleFunds(slot, cfg), cfg.criteria, TT_METRICS) : ranked;
+    // say why the rest of the section isn't listed
+    const all = S.funds.filter((f) => f.slot === slot), why = [];
+    const nEx = all.filter(isExcluded).length, rest = all.filter((f) => !isExcluded(f));
+    const nYoung = rest.filter((f) => (f.ageYears ?? 0) < cfg.minAge).length;
+    const nSub = rest.filter((f) => (f.ageYears ?? 0) >= cfg.minAge && cfg.sub.length && !cfg.sub.some((x) => f.category.toLowerCase().includes(x.toLowerCase()))).length;
+    const nClosed = all.length - nEx - nYoung - nSub - rows.length;
+    if (nYoung) why.push(`${nYoung} younger than ${cfg.minAge} year${cfg.minAge === 1 ? '' : 's'}`);
+    if (nSub) why.push(`${nSub} outside ${cfg.sub.join(' / ')}`);
+    if (nClosed > 0) why.push(`${nClosed} closed to new money`);
+    if (nEx) why.push(`${nEx} from AMCs you excluded`);
+    document.getElementById('fcount').innerHTML = `${rows.length} of ${all.length} funds ranked${why.length ? ` · not shown: ${why.join(', ')}${nYoung || nSub || nClosed > 0 ? ' (change the filters, or Clear filters, to include them)' : ''}` : ''}`;
     const q = fundSearch.toLowerCase();
     let list = rows.filter((f) => !q || f.name.toLowerCase().includes(q) || f.amc.toLowerCase().includes(q));
     if (fundSort.key !== 'rank') list = [...list].sort((a, b) => ((a[fundSort.key] ?? -Infinity) > (b[fundSort.key] ?? -Infinity) ? 1 : -1) * fundSort.dir);
