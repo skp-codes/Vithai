@@ -73,7 +73,7 @@ export async function renderSignals(main, { S, refreshBadges }) {
     </div>`;
 
   // On phones each row becomes a card, with the column names as labels (see app.css)
-  main.querySelectorAll('table.sg').forEach((t) => { const h = [...t.tHead.rows[0].cells].map((c) => c.textContent); t.querySelectorAll('tbody tr').forEach((r) => [...r.cells].forEach((c, i) => { if (h[i]) c.dataset.l = h[i]; })); });
+  main.querySelectorAll('table.sg').forEach((t) => { const h = [...t.tHead.rows[0].cells].map((c) => c.textContent); t.querySelectorAll('tbody tr').forEach((r) => [...r.cells].forEach((c, i) => { if (h[i] && !c.classList.contains('empty')) c.dataset.l = h[i]; })); });
   const $ = (q) => main.querySelector(q);
   const act = (attr, fn) => main.querySelectorAll(`[data-${attr}]`).forEach((b) => { b.onclick = async () => { b.disabled = true; try { await fn(b.dataset[attr]); } catch (e) { toast(e.message); } b.disabled = false; }; });
   const find = (id) => d.signals.find((s) => s.id === id);
