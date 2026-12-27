@@ -20,6 +20,10 @@ migrations_dir = "migrations"
 binding = "DATA"
 id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
 
+# Weekdays 03:30 UTC = 09:00 in India, before the market opens: sell reminders for Chartink signals
+[triggers]
+crons = ["30 3 * * MON-FRI"]
+
 [vars]
 # Lower this (e.g. 50000) only if sign-in hits Workers' free-plan CPU limit
 PBKDF2_ITERATIONS = "100000"

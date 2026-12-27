@@ -8,6 +8,7 @@ import { ACCENTS, MODES, applyTheme, themeNow } from './theme.js';
 import { renderHistory, captureRankHistory, ttOverrides, syncFromArchives } from './rankhistory.js';
 import { fundScope, stockScope, filtersFor, filterById, defaultIdFor, viewIdFor, setViewing, filterBarHTML, filterActionsHTML, wireFilterBar, nameModal, patchFilters, patchDefault, newFilterId, migrateLegacy, filterName } from './filters.js';
 import { nameKey, cleanName } from './names.js';
+import { renderSignals } from './signals.js';
 import { fundIndexOptions, fundIndexLabel, fundInIndex, fundSubOk } from './indexes.js';
 import { guessDir } from './stocks.js';
 import { KINDS, readExport, mergeParts, toDataset, uploadDataset, loadDataset, clearDatasetCache, mfFactsRows, niftyPricesFrom, saveMfFacts, autoMap, keyFieldsFor, defaultLabel, getColumnMap, saveColumnMap, withObjects, uploadArchive } from './tickertape.js';
@@ -43,6 +44,7 @@ const ICONS = {
   portfolio: '<path d="M21 12a9 9 0 11-9-9v9h9z"/><path d="M21 12A9 9 0 0012 3"/>',
   'stocks-in': '<path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/>',
   'stocks-us': '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/>',
+  signals: '<path d="M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/>',
   data: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
   household: '<path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/>',
   site: '<path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/>',
@@ -52,6 +54,7 @@ const mine = () => esc(possessive(S.me.name));
 const NAV = () => [
   ['Overview', [['home', 'Home']]],
   ['Plan', [['plan', 'Monthly plan'], ['portfolio', 'Portfolio']]],
+  ['Trading', [['signals', 'Chartink signals']]],
   ['Research', [['funds', 'Fund dashboard'], ['stocks-in', 'Indian stocks'], ['stocks-us', 'US stocks'], ['history', 'Rank history']]],
   ['Settings', [['setup', 'Setup'], ['data', 'Data'], ['household', 'Household'], ...(S.me?.siteAdmin ? [['site', 'Site admin']] : [])]],
 ];
@@ -157,7 +160,7 @@ function renderShell(force = false) {
 function buildShell() {
   let collapsed = false;
   try { collapsed = localStorage.getItem('vithai.nav') === 'collapsed'; } catch { /* ignore */ }
-  const nav = NAV().map(([g, items]) => `<div class="nav-group">${esc(g)}</div>${items.map(([k, label]) => `<a href="#/${k}" data-r="${k}" title="${esc(label)}">${svg(ICONS[k])}<span>${esc(label)}</span>${k === 'site' || k === 'household' ? `<b class="nbadge" data-badge="${k}" hidden></b>` : ''}</a>`).join('')}`).join('');
+  const nav = NAV().map(([g, items]) => `<div class="nav-group">${esc(g)}</div>${items.map(([k, label]) => `<a href="#/${k}" data-r="${k}" title="${esc(label)}">${svg(ICONS[k])}<span>${esc(label)}</span>${['site', 'household', 'signals'].includes(k) ? `<b class="nbadge" data-badge="${k}" hidden></b>` : ''}</a>`).join('')}`).join('');
   app.innerHTML = `<div class="shell ${collapsed ? 'collapsed' : ''}" id="shell">
     <aside class="side" id="side" aria-label="Menu">
       <div class="side-head"><a href="#/home" class="brand"><div class="logo"><svg width="20" height="20" viewBox="0 0 32 32"><path d="M9 22c3-1 4-4 5-8s3-6 6-6c-1 3-1 5 1 7s2 5-1 7c-3 2-8 1-11 0z" fill="#fff"/></svg></div><div class="brand-t"><h1>Vithai</h1><p>Investment planner</p></div></a>
@@ -197,7 +200,7 @@ function renderPage() {
   const main = document.getElementById('main');
   main.scrollTop = 0; window.scrollTo(0, 0);
   const ctx = { S, saveSettings, chosenFund, rankedFor, isExcluded };
-  const r = ({ home: renderHome, setup: renderSetup, funds: renderFunds, 'stocks-in': (m) => renderStocks(m, 'in', ctx), 'stocks-us': (m) => renderStocks(m, 'us', ctx), plan: (m) => renderPlan(m, ctx), history: (m) => renderHistory(m, histCtx()), portfolio: renderPortfolio, data: renderData, household: renderHousehold, site: renderSiteAdmin })[S.route](main);
+  const r = ({ home: renderHome, setup: renderSetup, funds: renderFunds, 'stocks-in': (m) => renderStocks(m, 'in', ctx), 'stocks-us': (m) => renderStocks(m, 'us', ctx), plan: (m) => renderPlan(m, ctx), history: (m) => renderHistory(m, histCtx()), portfolio: renderPortfolio, signals: (m) => renderSignals(m, { S, refreshBadges }), data: renderData, household: renderHousehold, site: renderSiteAdmin })[S.route](main);
   Promise.resolve(r).then(() => { if (S.after) { const sel = S.after; S.after = null; setTimeout(() => document.querySelector(sel)?.click(), 50); } });
   if (S.me.mustChangePassword) promptPasswordChange(true);
 }
@@ -297,6 +300,7 @@ async function renderHome(main) {
   main.innerHTML = `
     <div class="hello"><div class="hello-e">🌱</div><h2>${hello}, ${esc(first)} 👋</h2><p>Here's your money for ${esc(monthLabel(x.m))}.</p>
       <div class="chips center">${chips.map(([e, l], i) => `<button class="qchip" data-c="${i}">${e} ${esc(l)}</button>`).join('')}</div></div>
+    <div class="card welcome" id="homealert" hidden></div>
     ${set ? '' : `<div class="card welcome"><h3>Start with Setup</h3><p class="sub">Tell Vithai how much you invest each month and how to split it. Your monthly plan and fund picks follow from that.</p><a class="btn primary" href="#/setup">Go to Setup</a></div>`}
     <div class="hstats">
       <a class="hstat hero" href="#/plan"><div class="k">📅 This month</div><div class="v">${inr(x.bought)}</div><div class="d">of ${inr(x.planned)} planned · ${p}%</div><div class="sc-bar light"><i style="width:${p}%"></i></div></a>
@@ -312,6 +316,7 @@ async function renderHome(main) {
         ${alloc.length ? alloc.map((a) => `<div class="alloc-row"><span>${esc(SLOTS[a.k].short)}</span><div class="bars"><div class="actual" style="width:${Math.min(100, a.actual)}%"></div><div class="target" style="left:calc(${Math.min(100, a.target)}% - 1px)"></div></div><span class="muted r">${Math.round(a.actual)}% / ${a.target}%</span></div>`).join('') : '<p class="note">Set your allocation in Setup.</p>'}
       </div>
     </div>`;
+  refreshBadges();
   main.querySelectorAll('[data-c]').forEach((b) => { const c = chips[+b.dataset.c]; b.onclick = () => { S.after = c[3] || null; location.hash = c[2]; }; });
 }
 
@@ -1283,16 +1288,22 @@ async function renderHousehold(main) {
 
 // Red counts in the menu for things waiting on you (checked on every page change and every minute)
 async function refreshBadges() {
-  if (!S.me?.siteAdmin && S.me?.role !== 'admin') return;
+  if (!S.me) return;
   try {
     const b = await api('GET', '/api/badges');
     document.querySelectorAll('[data-badge]').forEach((el) => {
       const n = b[el.dataset.badge] || 0;
       el.hidden = !n; el.textContent = n > 99 ? '99+' : n;
-      el.title = el.dataset.badge === 'site' ? `${n} household${n === 1 ? '' : 's'} waiting for approval` : `${n} member${n === 1 ? '' : 's'} waiting to join`;
+      el.title = el.dataset.badge === 'signals' ? `${b.signalsNew} to buy, ${b.signalsDue} to sell` : el.dataset.badge === 'site' ? `${n} household${n === 1 ? '' : 's'} waiting for approval` : `${n} member${n === 1 ? '' : 's'} waiting to join`;
     });
+    const al = document.getElementById('homealert');
+    if (al) {
+      al.hidden = !b.signals;
+      al.innerHTML = b.signals ? `<h3>Chartink signals</h3><p class="sub" style="margin:0 0 12px">${[b.signalsNew && `${b.signalsNew} to buy`, b.signalsDue && `${b.signalsDue} to sell`].filter(Boolean).join(' · ')}</p><a class="btn primary" href="#/signals">Open signals</a>` : '';
+    }
   } catch { /* ignore */ }
 }
+navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data === 'open-signals') location.hash = '#/signals'; });
 setInterval(() => { if (document.visibilityState === 'visible') refreshBadges(); }, 60000);
 
 // ---------------------------------------------------------------- SITE ADMIN

@@ -6,6 +6,7 @@ import {
   sessionCookie, readCookie, SESSION_COOKIE, SESSION_DAYS,
 } from './auth.js';
 import { nameKey, cleanName } from './names.js';
+import { chartinkHook, sellCheck, signalBadge, signalsRoute } from './signals.js';
 
 const SLOTS = ['largecap', 'midsmall', 'debt', 'international', 'gold', 'index', 'etf', 'nifty50', 'usstocks'];
 const MARKETS = ['in', 'us', 'mf']; // Tickertape datasets kept in KV
@@ -41,21 +42,24 @@ export default {
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     try {
       // Basic CSRF protection: state-changing browser requests must come from our own origin
-      if (request.method !== 'GET' && !url.pathname.startsWith('/api/admin/ingest')) {
+      if (request.method !== 'GET' && !url.pathname.startsWith('/api/admin/ingest') && !url.pathname.startsWith('/api/hooks/')) {
         const origin = request.headers.get('origin');
         if (origin && new URL(origin).host !== url.host) throw new HttpError(403, 'Cross-origin request blocked');
       }
-      return await route(request, env, url);
+      return await route(request, env, url, ctx);
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.message }, e.status);
+      if (e.httpStatus) return json({ error: e.message }, e.httpStatus);
       console.error(e);
       return json({ error: 'Something went wrong on the server.' }, 500);
     }
   },
+  // Weekday mornings: remind people about Chartink purchases that have been held for a year
+  async scheduled(event, env, ctx) { ctx.waitUntil(sellCheck(env, notify)); },
 };
 
 // ---------------------------------------------------------------- routing
-async function route(request, env, url) {
+async function route(request, env, url, ctx) {
   const p = url.pathname.replace(/\/+$/, '');
   const m = request.method;
 
@@ -66,6 +70,8 @@ async function route(request, env, url) {
   if (p === '/api/admin/ingest' && m === 'POST') return ingest(request, env);
   if (p === '/api/admin/ingest-history' && m === 'POST') return ingestHistory(request, env);
   if (p === '/api/admin/ingest-indexes' && m === 'POST') return ingestIndexes(request, env);
+
+  if (p.startsWith('/api/hooks/chartink/') && m === 'POST') return json(await chartinkHook(request, env, ctx, notify, p.slice(20)));
 
   // signed in
   const me = await currentUser(request, env);
@@ -78,6 +84,7 @@ async function route(request, env, url) {
   if (p === '/api/badges' && m === 'GET') return badges(env, me);
   if (p.startsWith('/api/site/')) return siteAdminRoute(request, env, me, p.slice(10), m);
 
+  if (p === '/api/signals' || p.startsWith('/api/signals/')) return json(await signalsRoute(request, env, me, p.slice(13), m, notify));
   if (p === '/api/me/sharing' && m === 'PUT') return setSharing(request, env, me);
   if (p === '/api/settings' && m === 'GET') return json({ settings: await getSettings(env, me.id) });
   if (p === '/api/settings' && m === 'PUT') return putSettings(request, env, me);
@@ -306,7 +313,8 @@ async function badges(env, me) {
     env.DB.prepare("SELECT COUNT(*) AS n FROM households WHERE status = 'pending'"),
     env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE household_id = ? AND status = 'pending'").bind(me.household_id),
   ]);
-  return json({ site: isSiteAdmin(env, me) ? h.results[0].n : 0, household: me.role === 'admin' ? u.results[0].n : 0 });
+  const sg = await signalBadge(env, me.id);
+  return json({ site: isSiteAdmin(env, me) ? h.results[0].n : 0, household: me.role === 'admin' ? u.results[0].n : 0, signals: sg.fresh + sg.due, signalsNew: sg.fresh, signalsDue: sg.due });
 }
 
 // ---------------------------------------------------------------- site admin
@@ -819,15 +827,19 @@ async function buildBackup(env, me, scope) {
     : [{ id: me.id, username: me.username, name: me.name, email: me.email, role: me.role, status: me.status, share_dashboard: me.share_dashboard, created_at: me.created_at }];
   const people = [];
   for (const u of users) {
-    const [st, pl, tx] = await env.DB.batch([
+    const [st, pl, tx, sg, ss] = await env.DB.batch([
       env.DB.prepare('SELECT data FROM settings WHERE user_id = ?').bind(u.id),
       env.DB.prepare('SELECT month, data, updated_at FROM plans WHERE user_id = ? ORDER BY month').bind(u.id),
       env.DB.prepare('SELECT * FROM transactions WHERE user_id = ? ORDER BY trade_date').bind(u.id),
+      env.DB.prepare('SELECT * FROM signals WHERE user_id = ? ORDER BY signal_date').bind(u.id),
+      env.DB.prepare('SELECT amount, charge, email_on FROM signal_settings WHERE user_id = ?').bind(u.id), // not the secret address
     ]);
     people.push({
       user: u, settings: st.results[0] ? JSON.parse(st.results[0].data) : null,
       plans: pl.results.map((r) => ({ month: r.month, updatedAt: r.updated_at, ...JSON.parse(r.data) })),
       transactions: tx.results.map(({ user_id, ...t }) => t), // eslint-disable-line no-unused-vars
+      chartinkSignals: sg.results.map(({ user_id, ...t }) => t), // eslint-disable-line no-unused-vars
+      chartinkSettings: ss.results[0] || null,
     });
   }
   const out = { app: 'Vithai', version: 1, scope, exportedAt: new Date().toISOString(), exportedBy: me.username, people };
@@ -898,6 +910,7 @@ async function deleteData(request, env, me) {
     stmts.push(env.DB.prepare('DELETE FROM transactions WHERE user_id = ?').bind(id));
     stmts.push(env.DB.prepare('DELETE FROM plans WHERE user_id = ?').bind(id));
     stmts.push(env.DB.prepare('DELETE FROM settings WHERE user_id = ?').bind(id));
+    for (const t of ['signals', 'signal_settings', 'signal_alerts', 'push_subs']) stmts.push(env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(id));
   }
   if (scope === 'household') {
     const hid = me.household_id;
