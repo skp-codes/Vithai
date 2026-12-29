@@ -126,6 +126,23 @@ export async function chartinkHook(request, env, ctx, notify, token) {
   const a = parseAlert(raw);
   if (!a || !a.stocks.length) fail(400, 'No stocks in this alert.');
   const date = signalDateFor();
+  const r = await receive(env, ctx, notify, cfg, a, date);
+  // Household members who chose to get this person's alerts too: each gets them in their own list, with their own amount
+  const { results: followers } = await env.DB.prepare(
+    `SELECT s.* FROM signal_settings s JOIN users u ON u.id = s.user_id JOIN users l ON l.id = ?
+     WHERE u.household_id = l.household_id AND u.status = 'active' AND s.user_id != l.id AND s.follows LIKE ?`).bind(cfg.user_id, `%"${cfg.user_id}"%`).all();
+  const from = await env.DB.prepare('SELECT name FROM users WHERE id = ?').bind(cfg.user_id).first();
+  for (const f of followers) {
+    if (!followsOf(f).includes(cfg.user_id)) continue;
+    try { await receive(env, ctx, notify, f, a, date, from?.name); } catch (e) { console.error('shared signal', f.user_id, e); }
+  }
+  return { ok: true, added: r.added, shared: followers.length };
+}
+
+export const followsOf = (cfg) => { try { const v = JSON.parse(cfg.follows || '[]'); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
+
+// Adds one alert's stocks to one person's list and sends their buy alert
+async function receive(env, ctx, notify, cfg, a, date, via = '') {
   const res = await env.DB.batch(a.stocks.map((s) => addSignal(env, cfg.user_id, a.scan, s, date)));
   await env.DB.prepare('UPDATE signal_settings SET last_received = ? WHERE user_id = ?').bind(new Date().toISOString(), cfg.user_id).run();
   const added = a.stocks.filter((_, i) => res[i].meta.changes);
@@ -136,17 +153,18 @@ export async function chartinkHook(request, env, ctx, notify, token) {
   const shared = added.filter((s) => both.has(s.symbol)).map((s) => s.symbol);
   const other = shared.length ? both.get(shared[0])[onA ? 'b' : 'a'] : '';
   const pairNote = !shared.length ? '' : onA ? ` Already on ${other}: ${names(shared)}.` : ` Also on ${other}, buy once: ${names(shared)}.`;
+  const viaNote = via ? ` (from ${via}${/s$/i.test(via) ? "'" : "'s"} Chartink alert)` : '';
   if (fresh.length) {
     const lines = fresh.map((s) => {
       const q = s.price ? Math.floor(amount / s.price) : null;
       return `${s.symbol}${s.price ? ` at ${rupees(s.price)}: ${q ? `about ${q} share${q === 1 ? '' : 's'}` : `one share costs more than ${rupees(amount)}`}` : ''}`;
     });
-    const job = alertUser(env, notify, cfg.user_id, `Buy signal: ${names(fresh.map((s) => s.symbol))}`, `${a.scan}. ${rupees(amount)} each, to buy the next trading day.${pairNote}`,
-      `${a.scan} picked these on ${date}:\n\n${lines.join('\n')}${pairNote && `\n\n${pairNote.trim()}`}\n\nTo buy the next trading day, about ${rupees(amount)} each. Then record it in Vithai under Chartink signals, so it can remind you to sell after a year.`)
+    const job = alertUser(env, notify, cfg.user_id, `Buy signal: ${names(fresh.map((s) => s.symbol))}`, `${a.scan}${viaNote}. ${rupees(amount)} each, to buy the next trading day.${pairNote}`,
+      `${a.scan} picked these on ${date}${viaNote}:\n\n${lines.join('\n')}${pairNote && `\n\n${pairNote.trim()}`}\n\nTo buy the next trading day, about ${rupees(amount)} each. Then record it in Vithai under Chartink signals, so it can remind you to sell after a year.`)
       .catch((e) => console.error('signal alert', e));
     if (ctx?.waitUntil) ctx.waitUntil(job); else await job;
   }
-  return { ok: true, added: added.length };
+  return { added: added.length };
 }
 
 // Runs every weekday morning (see [triggers] in wrangler.toml). Reminds again each week until the sale is recorded.
@@ -186,13 +204,16 @@ export async function signalsRoute(request, env, me, rest, method, notify) {
   const today = istDate();
 
   if (rest === '' && method === 'GET') {
-    const [{ results }, subs] = await Promise.all([
+    const [{ results }, subs, members] = await Promise.all([
       env.DB.prepare('SELECT * FROM signals WHERE user_id = ? ORDER BY signal_date DESC, symbol').bind(me.id).all(),
       env.DB.prepare('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?').bind(me.id).first(),
+      env.DB.prepare(`SELECT u.id, u.name, s.last_received FROM users u LEFT JOIN signal_settings s ON s.user_id = u.id
+        WHERE u.household_id = ? AND u.id != ? AND u.status = 'active' ORDER BY u.name`).bind(me.household_id, me.id).all(),
     ]);
     return {
       today, signals: results.map(shape),
-      settings: { amount: cfg.amount, amounts: amountsOf(cfg), charge: cfg.charge, emailOn: !!cfg.email_on, hookPath: `/api/hooks/chartink/${cfg.token}`, lastReceived: cfg.last_received, emailReady: !!env.RESEND_API_KEY, hasEmail: !!me.email, phones: subs.n },
+      members: members.results.map((m) => ({ id: m.id, name: m.name, lastReceived: m.last_received })),
+      settings: { follows: followsOf(cfg), amount: cfg.amount, amounts: amountsOf(cfg), charge: cfg.charge, emailOn: !!cfg.email_on, hookPath: `/api/hooks/chartink/${cfg.token}`, lastReceived: cfg.last_received, emailReady: !!env.RESEND_API_KEY, hasEmail: !!me.email, phones: subs.n },
     };
   }
   if (rest === '' && method === 'POST') { // add one by hand, e.g. if an alert was missed
@@ -219,9 +240,23 @@ export async function signalsRoute(request, env, me, rest, method, notify) {
       amounts = {};
       for (const [name, v] of Object.entries(b.amounts).slice(0, 40)) { const k = scanKey(text(name, 80)), n = pos(v); if (k && n) amounts[k] = n; }
     }
-    await env.DB.prepare('UPDATE signal_settings SET amount = ?, amounts = ?, charge = ?, email_on = ? WHERE user_id = ?')
-      .bind(amount, JSON.stringify(amounts), charge, (b.emailOn === undefined ? cfg.email_on : b.emailOn) ? 1 : 0, me.id).run();
-    return { ok: true };
+    // Whose alerts to get too: household members only. Newly followed: copy their last two weeks' signals.
+    let follows = followsOf(cfg), copied = 0;
+    if (Array.isArray(b.follows)) {
+      const want = [...new Set(b.follows.map(String))].filter((id) => id !== me.id).slice(0, 10);
+      const ok = want.length ? (await env.DB.prepare(`SELECT id FROM users WHERE household_id = ? AND id IN (${want.map(() => '?').join(',')})`).bind(me.household_id, ...want).all()).results.map((r) => r.id) : [];
+      for (const id of ok.filter((x) => !follows.includes(x))) {
+        const { results: theirs } = await env.DB.prepare('SELECT scan, symbol, signal_date, signal_price FROM signals WHERE user_id = ? AND signal_date >= ?').bind(id, addDays(today, -14)).all();
+        if (!theirs.length) continue;
+        const res = await env.DB.batch(theirs.map((t) => addSignal(env, me.id, t.scan, { symbol: t.symbol, price: t.signal_price }, t.signal_date)));
+        copied += res.filter((x) => x.meta.changes).length;
+        for (const day of [...new Set(theirs.map((t) => t.signal_date))]) await settlePairs(env, me.id, day, theirs.filter((t) => t.signal_date === day && isPair(t.scan)).map((t) => t.symbol));
+      }
+      follows = ok;
+    }
+    await env.DB.prepare('UPDATE signal_settings SET amount = ?, amounts = ?, charge = ?, email_on = ?, follows = ? WHERE user_id = ?')
+      .bind(amount, JSON.stringify(amounts), charge, (b.emailOn === undefined ? cfg.email_on : b.emailOn) ? 1 : 0, JSON.stringify(follows), me.id).run();
+    return { ok: true, copied };
   }
   if (rest === 'new-link' && method === 'POST') {
     await env.DB.prepare('UPDATE signal_settings SET token = ? WHERE user_id = ?').bind(randomId(24), me.id).run();

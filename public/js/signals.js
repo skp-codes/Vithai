@@ -82,7 +82,10 @@ export async function renderSignals(main, { S, refreshBadges }) {
       <div class="card"><h3>Connect Chartink</h3><p class="sub">${set.lastReceived ? `Last alert received ${esc(new Date(set.lastReceived).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }))}.` : 'Nothing received from Chartink yet.'}</p>
         <label class="f" for="sglink">Your webhook address</label><div class="row tight"><input class="input" id="sglink" readonly value="${esc(location.origin + set.hookPath)}" style="flex:1 1 auto;min-width:0"><button class="btn" id="sgcopy">Copy</button></div>
         <ol class="note" style="padding-left:18px"><li>In Chartink, open the scan and choose Create alert.</li><li>Set it to run at Market Close, to continue after a trigger, and to alert once per stock per day.</li><li>Paste this address in the Webhook box and save. Use the same address for every scan.</li></ol>
-        <p class="note">Keep this address private: anyone who has it can add signals to your list. <button class="linkbtn" id="sgnew">Make a new one</button></p></div>
+        <p class="note">Keep this address private: anyone who has it can add signals to your list. <button class="linkbtn" id="sgnew">Make a new one</button></p>
+        ${d.members?.length ? `<h4 style="margin:18px 0 4px">Shared alerts</h4><p class="note" style="margin:0 0 8px">Chartink allows one webhook address per alert. Tick someone to get the signals sent to their address as well, in your own list with your own amounts and purchases. Ticking copies their last two weeks of signals too.</p>
+          ${d.members.map((m) => `<label class="toggle"><input type="checkbox" class="sgfollow" value="${esc(m.id)}" ${set.follows?.includes(m.id) ? 'checked' : ''}>Also get ${esc(possessive(m.name))} Chartink alerts${m.lastReceived ? ` <span class="muted">(last one ${esc(new Date(m.lastReceived).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }))})</span>` : ' <span class="muted">(nothing received yet)</span>'}</label>`).join('')}
+          <div class="row tight" style="margin-top:10px"><button class="btn" id="sgfsave">Save shared alerts</button></div>` : ''}</div>
     </div>`;
 
   // On phones each row becomes a card, with the column names as labels (see app.css)
@@ -111,6 +114,12 @@ export async function renderSignals(main, { S, refreshBadges }) {
   $('#sgadd').onclick = () => form('Add a signal', [['symbol', 'NSE symbol', 'text', ''], ['signalDate', 'Signal date', 'date', d.today], ['price', 'Price (₹, optional)', 'number', ''], ['scan', 'Scan', 'text', scanView !== 'all' ? scanView : '']], async (v) => { await api('POST', '/api/signals', v); toast('Signal added'); }, 'For a signal that Chartink didn\'t send.');
   $('#sgsave').onclick = async () => { try { await api('PUT', '/api/signals/settings', { amount: $('#sgamt').value, amounts: Object.fromEntries([...main.querySelectorAll('[data-scan]')].map((i) => [i.dataset.scan, i.value])), charge: $('#sgchg').value, emailOn: $('#sgemail').checked }); toast('Saved'); again(); } catch (e) { toast(e.message); } };
   $('#sgtest').onclick = async () => { try { const r = await api('POST', '/api/signals/test'); const to = [r.pushed && `${r.pushed} device${r.pushed === 1 ? '' : 's'}`, r.emailed && 'your email'].filter(Boolean); toast(to.length ? `Test sent to ${to.join(' and ')}` : 'Not sent: turn on notifications or email first'); } catch (e) { toast(e.message); } };
+  main.querySelector('#sgfsave')?.addEventListener('click', async () => {
+    try {
+      const r = await api('PUT', '/api/signals/settings', { follows: [...main.querySelectorAll('.sgfollow:checked')].map((i) => i.value) });
+      toast(r.copied ? `Saved. ${r.copied} recent signal${r.copied === 1 ? '' : 's'} added to your list.` : 'Saved'); again();
+    } catch (e) { toast(e.message); }
+  });
   $('#sgcopy').onclick = async () => { try { await navigator.clipboard.writeText($('#sglink').value); toast('Copied'); } catch { $('#sglink').select(); toast('Press and hold to copy'); } };
   $('#sgnew').onclick = async () => { if (!confirm('Make a new address? The old one stops working, so you\'ll need to paste the new one into each Chartink alert.')) return; try { await api('POST', '/api/signals/new-link'); again(); } catch (e) { toast(e.message); } };
   drawPush($('#sgpush'));
