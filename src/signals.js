@@ -54,6 +54,10 @@ async function config(env, userId) {
   return get();
 }
 
+// The amount per signal for a scan: its own amount if set, else the default
+const amountsOf = (cfg) => { try { const o = JSON.parse(cfg.amounts || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
+export const amountFor = (cfg, scan) => pos(amountsOf(cfg)[scanKey(scan)]) || cfg.amount;
+
 const rupees = (n) => `₹${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const names = (list) => (list.length > 6 ? `${list.slice(0, 6).join(', ')} and ${list.length - 6} more` : list.join(', '));
 
@@ -87,15 +91,16 @@ export const SCAN_A = 'sw-a-fewlosers-nifty15', SCAN_B = 'sw-b-oneyear-nifty15';
 export const scanKey = (s) => String(s).trim().toLowerCase().replace(/[\s_]+/g, '-');
 const isPair = (scan) => [SCAN_A, SCAN_B].includes(scanKey(scan));
 
-// Run after adding signals, so whichever scan arrives second settles it. Returns the symbols that are on both.
+// Run after adding signals, so whichever scan arrives second settles it. Returns the symbols that are on both,
+// with the two scans' names as Chartink sent them.
 async function settlePairs(env, userId, date, symbols) {
   const { results } = await env.DB.prepare('SELECT * FROM signals WHERE user_id = ? AND signal_date = ?').bind(userId, date).all();
-  const both = new Set(), stmts = [];
+  const both = new Map(), stmts = [];
   for (const symbol of symbols) {
     const row = (key) => results.find((r) => r.symbol === symbol && scanKey(r.scan) === key);
     const a = row(SCAN_A), b = row(SCAN_B);
     if (!a || !b) continue;
-    both.add(symbol);
+    both.set(symbol, { a: a.scan, b: b.scan });
     if (a.status === 'covered') continue;
     // Already bought from A's alert before B arrived: the purchase moves to B
     if (['bought', 'sold'].includes(a.status)) {
@@ -124,18 +129,20 @@ export async function chartinkHook(request, env, ctx, notify, token) {
   const res = await env.DB.batch(a.stocks.map((s) => addSignal(env, cfg.user_id, a.scan, s, date)));
   await env.DB.prepare('UPDATE signal_settings SET last_received = ? WHERE user_id = ?').bind(new Date().toISOString(), cfg.user_id).run();
   const added = a.stocks.filter((_, i) => res[i].meta.changes);
-  const both = isPair(a.scan) && added.length ? await settlePairs(env, cfg.user_id, date, added.map((s) => s.symbol)) : new Set();
+  const both = isPair(a.scan) && added.length ? await settlePairs(env, cfg.user_id, date, added.map((s) => s.symbol)) : new Map();
+  const amount = amountFor(cfg, a.scan);
   const onA = scanKey(a.scan) === SCAN_A;
   const fresh = onA ? added.filter((s) => !both.has(s.symbol)) : added; // on A but already on B: nothing more to buy
   const shared = added.filter((s) => both.has(s.symbol)).map((s) => s.symbol);
-  const pairNote = !shared.length ? '' : onA ? ` Already on B: ${names(shared)}.` : ` Also on A, buy once: ${names(shared)}.`;
+  const other = shared.length ? both.get(shared[0])[onA ? 'b' : 'a'] : '';
+  const pairNote = !shared.length ? '' : onA ? ` Already on ${other}: ${names(shared)}.` : ` Also on ${other}, buy once: ${names(shared)}.`;
   if (fresh.length) {
     const lines = fresh.map((s) => {
-      const q = s.price ? Math.floor(cfg.amount / s.price) : null;
-      return `${s.symbol}${s.price ? ` at ${rupees(s.price)}: ${q ? `about ${q} share${q === 1 ? '' : 's'}` : `one share costs more than ${rupees(cfg.amount)}`}` : ''}`;
+      const q = s.price ? Math.floor(amount / s.price) : null;
+      return `${s.symbol}${s.price ? ` at ${rupees(s.price)}: ${q ? `about ${q} share${q === 1 ? '' : 's'}` : `one share costs more than ${rupees(amount)}`}` : ''}`;
     });
-    const job = alertUser(env, notify, cfg.user_id, `Buy signal: ${names(fresh.map((s) => s.symbol))}`, `${a.scan}. ${rupees(cfg.amount)} each, to buy the next trading day.${pairNote}`,
-      `${a.scan} picked these on ${date}:\n\n${lines.join('\n')}${pairNote && `\n\n${pairNote.trim()}`}\n\nTo buy the next trading day, about ${rupees(cfg.amount)} each. Then record it in Vithai under Chartink signals, so it can remind you to sell after a year.`)
+    const job = alertUser(env, notify, cfg.user_id, `Buy signal: ${names(fresh.map((s) => s.symbol))}`, `${a.scan}. ${rupees(amount)} each, to buy the next trading day.${pairNote}`,
+      `${a.scan} picked these on ${date}:\n\n${lines.join('\n')}${pairNote && `\n\n${pairNote.trim()}`}\n\nTo buy the next trading day, about ${rupees(amount)} each. Then record it in Vithai under Chartink signals, so it can remind you to sell after a year.`)
       .catch((e) => console.error('signal alert', e));
     if (ctx?.waitUntil) ctx.waitUntil(job); else await job;
   }
@@ -185,7 +192,7 @@ export async function signalsRoute(request, env, me, rest, method, notify) {
     ]);
     return {
       today, signals: results.map(shape),
-      settings: { amount: cfg.amount, charge: cfg.charge, emailOn: !!cfg.email_on, hookPath: `/api/hooks/chartink/${cfg.token}`, lastReceived: cfg.last_received, emailReady: !!env.RESEND_API_KEY, hasEmail: !!me.email, phones: subs.n },
+      settings: { amount: cfg.amount, amounts: amountsOf(cfg), charge: cfg.charge, emailOn: !!cfg.email_on, hookPath: `/api/hooks/chartink/${cfg.token}`, lastReceived: cfg.last_received, emailReady: !!env.RESEND_API_KEY, hasEmail: !!me.email, phones: subs.n },
     };
   }
   if (rest === '' && method === 'POST') { // add one by hand, e.g. if an alert was missed
@@ -206,7 +213,14 @@ export async function signalsRoute(request, env, me, rest, method, notify) {
     const charge = b.charge === undefined ? cfg.charge : Number(b.charge);
     if (!amount) fail(400, 'Enter how much to put in each signal.');
     if (!Number.isFinite(charge) || charge < 0) fail(400, 'Charges must be zero or more.');
-    await env.DB.prepare('UPDATE signal_settings SET amount = ?, charge = ?, email_on = ? WHERE user_id = ?').bind(amount, charge, (b.emailOn === undefined ? cfg.email_on : b.emailOn) ? 1 : 0, me.id).run();
+    // { scan name: rupees }; a blank or zero amount means "use the default"
+    let amounts = amountsOf(cfg);
+    if (b.amounts && typeof b.amounts === 'object') {
+      amounts = {};
+      for (const [name, v] of Object.entries(b.amounts).slice(0, 40)) { const k = scanKey(text(name, 80)), n = pos(v); if (k && n) amounts[k] = n; }
+    }
+    await env.DB.prepare('UPDATE signal_settings SET amount = ?, amounts = ?, charge = ?, email_on = ? WHERE user_id = ?')
+      .bind(amount, JSON.stringify(amounts), charge, (b.emailOn === undefined ? cfg.email_on : b.emailOn) ? 1 : 0, me.id).run();
     return { ok: true };
   }
   if (rest === 'new-link' && method === 'POST') {

@@ -481,3 +481,5 @@ table.t tr.pickrow td { border-bottom: 2px solid var(--accent); }
   table.sg td.empty { text-align: center; padding: 6px 0; }
   .btn.small[data-buy], .btn.small[data-sell], .btn.small[data-skip], .btn.small[data-undo] { padding: 9px 14px; font-size: 13px; }
 }
+.sg-amts { display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 6px 12px; align-items: center; }
+.sg-amts .f { margin: 0; overflow-wrap: anywhere; }

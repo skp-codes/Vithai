@@ -3,10 +3,12 @@ import { api, esc, inr, num, pct, signCls, toast, openModal, possessive } from '
 
 const day = (d) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '–');
 const daysTo = (a, b) => Math.round((new Date(b) - new Date(a)) / 864e5);
-// Sharath's two scans, shown as A and B; any other scan shows its own name
-const LABELS = { 'sw-a-fewlosers-nifty15': 'A', 'sw-b-oneyear-nifty15': 'B' };
-const labelOf = (s) => LABELS[s.trim().toLowerCase().replace(/[\s_]+/g, '-')];
-const scanTag = (s) => { const l = labelOf(s); return `<span class="badge ${l ? 'good' : ''}" title="${esc(s)}">${esc(l || s)}</span>`; };
+// The two paired scans (a stock on both the same day is bought once, under B). Every scan shows its own name.
+const scanKey = (s) => String(s).trim().toLowerCase().replace(/[\s_]+/g, '-');
+const PAIR = { 'sw-a-fewlosers-nifty15': 'A', 'sw-b-oneyear-nifty15': 'B' };
+const PAIR_NAMES = { A: 'Sw-A-FewLosers-Nifty15', B: 'Sw-B-OneYear-Nifty15' };
+const labelOf = (s) => PAIR[scanKey(s)];
+const scanTag = (s) => `<span class="badge ${labelOf(s) ? 'good' : ''}">${esc(s)}</span>`;
 const chart = (s) => `<a href="https://chartink.com/stocks/${encodeURIComponent(s.toLowerCase())}.html" target="_blank" rel="noopener"><b>${esc(s)}</b></a>`;
 const cost = (s) => s.qty * s.buyPrice;
 const profit = (s) => s.qty * (s.sellPrice - s.buyPrice) - s.charge;
@@ -20,12 +22,20 @@ export async function renderSignals(main, { S, refreshBadges }) {
   let d;
   try { d = await api('GET', '/api/signals'); } catch (e) { main.innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
   const set = d.settings, scans = [...new Set(d.signals.map((s) => s.scan))].sort();
+  const amountFor = (scan) => set.amounts?.[scanKey(scan)] || set.amount;
+  // Scans for the amount boxes: every scan seen (by key, newest spelling), the paired two, and any with an amount
+  const scanNames = new Map();
+  for (const sc of Object.values(PAIR_NAMES)) scanNames.set(scanKey(sc), sc);
+  for (const k of Object.keys(set.amounts || {})) if (!scanNames.has(k)) scanNames.set(k, k);
+  for (const x of d.signals) if (x.scan !== 'Added by hand') scanNames.set(scanKey(x.scan), x.scan);
+  const perScan = Object.values(set.amounts || {}).some((v) => v !== set.amount);
+  const nameOf = (l) => d.signals.find((x) => labelOf(x.scan) === l)?.scan || PAIR_NAMES[l];
   if (scanView !== 'all' && !scans.includes(scanView)) scanView = 'all';
   const list = d.signals.filter((s) => scanView === 'all' || s.scan === scanView);
   const by = (st) => list.filter((s) => s.status === st);
   const fresh = by('new'), held = by('bought').sort((a, b) => a.sellDue.localeCompare(b.sellDue)), sold = by('sold').sort((a, b) => b.sellDate.localeCompare(a.sellDate)), skipped = by('skipped');
   const due = held.filter((s) => s.sellDue <= d.today), later = held.filter((s) => s.sellDue > d.today);
-  const heldOn = (sym) => { const h = d.signals.filter((s) => s.status === 'bought' && s.symbol === sym); return h.length ? `holding ${h.length} on ${[...new Set(h.map((s) => labelOf(s.scan) || s.scan))].sort().reverse().join(' and ')}` : ''; };
+  const heldOn = (sym) => { const h = d.signals.filter((s) => s.status === 'bought' && s.symbol === sym); return h.length ? `holding ${h.length} on ${[...new Set(h.map((s) => s.scan))].sort().reverse().join(' and ')}` : ''; };
   // Same stock, same day on both scans: bought once under B, and the A entry only points to it
   const partner = (s, l) => d.signals.find((x) => x.symbol === s.symbol && x.signalDate === s.signalDate && labelOf(x.scan) === l);
   const covered = by('covered'), coveredOpen = covered.filter((s) => partner(s, 'B')?.status === 'new'), coveredDone = covered.filter((s) => !coveredOpen.includes(s));
@@ -39,32 +49,35 @@ export async function renderSignals(main, { S, refreshBadges }) {
   const heldHead = [['Stock'], ['Scan'], ['Bought'], ['Shares', 1], ['Price', 1], ['Invested', 1], ['Sell on'], ['']];
 
   main.innerHTML = `
-    <div class="page-head"><div><h2>${esc(possessive(S.me.name))} Chartink signals</h2><p>Buy the next trading day, ${inr(set.amount)} each, and sell after a year.</p></div><div class="grow"></div>
+    <div class="page-head"><div><h2>${esc(possessive(S.me.name))} Chartink signals</h2><p>Buy the next trading day, ${perScan ? 'with the amount set for each scan' : `${inr(set.amount)} each`}, and sell after a year.</p></div><div class="grow"></div>
       <button class="btn" id="sgadd">Add a signal</button></div>
     ${scans.length > 1 ? `<div class="seg" id="sgscan" style="margin-bottom:16px"><button data-s="all" class="${scanView === 'all' ? 'on' : ''}">All</button>${scans.map((s) => `<button data-s="${esc(s)}" class="${scanView === s ? 'on' : ''}">${esc(s)}</button>`).join('')}</div>` : ''}
     <div class="stats">
-      <div class="stat"><div class="k">To buy</div><div class="v">${fresh.length}</div><div class="d">about ${inr(fresh.length * set.amount)}</div></div>
+      <div class="stat"><div class="k">To buy</div><div class="v">${fresh.length}</div><div class="d">about ${inr(fresh.reduce((a, s) => a + amountFor(s.scan), 0))}</div></div>
       <div class="stat"><div class="k">Due to sell</div><div class="v ${due.length ? 'neg' : ''}">${due.length}</div><div class="d">${later.length ? `next: ${day(later[0].sellDue)}` : 'nothing coming up'}</div></div>
       <div class="stat"><div class="k">Invested now</div><div class="v">${inr(invested)}</div><div class="d">${held.length} purchase${held.length === 1 ? '' : 's'}</div></div>
       <div class="stat"><div class="k">Profit from sales</div><div class="v ${signCls(booked)}">${inr(booked)}</div><div class="d">${sold.length ? `${pct(booked / soldCost * 100, 1)} · ${wins} of ${sold.length} made money` : 'no sales yet'}</div></div>
     </div>
     ${due.length ? `<div class="card" style="border-color:var(--bad)"><h3>Time to sell</h3><p class="sub">Held for a year. Sell in Kite, then record it here.</p>${table(heldHead, due.map(heldRow), '')}</div>` : ''}
-    <div class="card"><h3>To buy</h3><p class="sub">New from Chartink. Shares are whole shares for ${inr(set.amount)} at the signal price.</p>
+    <div class="card"><h3>To buy</h3><p class="sub">New from Chartink. Shares are whole shares for ${perScan ? 'that scan\'s amount' : inr(set.amount)} at the signal price.</p>
       ${table([['Stock'], ['Scan'], ['Signal'], ['Price', 1], ['Shares', 1], ['']], toBuy.map((s) => {
-        if (s.status === 'covered') return `<tr class="muted"><td>${chart(s.symbol)}</td><td>${scanTag(s.scan)}</td><td>${day(s.signalDate)}</td><td class="r">${inr(s.signalPrice, 2)}</td><td class="r">–</td><td><span class="badge gold">Already on B</span></td></tr>`;
-        const q = s.signalPrice ? Math.floor(set.amount / s.signalPrice) : null, n = heldOn(s.symbol), alsoA = labelOf(s.scan) === 'B' && partner(s, 'A')?.status === 'covered';
-        return `<tr><td>${chart(s.symbol)}${alsoA ? ' <span class="badge">also on A</span>' : ''}${n ? ` <span class="badge">${esc(n)}</span>` : ''}</td><td>${scanTag(s.scan)}</td><td>${day(s.signalDate)}</td><td class="r">${inr(s.signalPrice, 2)}</td><td class="r">${q === null ? '–' : q || '<span class="warn">over budget</span>'}</td>
+        if (s.status === 'covered') return `<tr class="muted"><td>${chart(s.symbol)}</td><td>${scanTag(s.scan)}</td><td>${day(s.signalDate)}</td><td class="r">${inr(s.signalPrice, 2)}</td><td class="r">–</td><td><span class="badge gold">Already on ${esc(partner(s, 'B')?.scan || nameOf('B'))}</span></td></tr>`;
+        const q = s.signalPrice ? Math.floor(amountFor(s.scan) / s.signalPrice) : null, n = heldOn(s.symbol), alsoA = labelOf(s.scan) === 'B' && partner(s, 'A')?.status === 'covered';
+        return `<tr><td>${chart(s.symbol)}${alsoA ? ` <span class="badge">also on ${esc(partner(s, 'A').scan)}</span>` : ''}${n ? ` <span class="badge">${esc(n)}</span>` : ''}</td><td>${scanTag(s.scan)}</td><td>${day(s.signalDate)}</td><td class="r">${inr(s.signalPrice, 2)}</td><td class="r">${q === null ? '–' : q || '<span class="warn">over budget</span>'}</td>
         <td style="white-space:nowrap"><button class="btn small primary" data-buy="${s.id}">I bought it</button> <button class="btn small ghost" data-skip="${s.id}">Skip</button></td></tr>`; }), 'Nothing to buy. New signals appear here when Chartink sends them.')}</div>
     <div class="card"><h3>Holding</h3><p class="sub">Soonest to sell first.</p>${table(heldHead, later.map(heldRow), 'Nothing held yet.')}</div>
     <div class="card"><h3>Sold</h3><p class="sub">Profit is after charges.</p>${table([['Stock'], ['Scan'], ['Bought'], ['Sold'], ['Invested', 1], ['Profit', 1], ['Profit %', 1], ['']], sold.map((s) => `<tr><td>${chart(s.symbol)}</td><td>${scanTag(s.scan)}</td><td>${day(s.buyDate)}</td><td>${day(s.sellDate)}</td><td class="r">${inr(cost(s))}</td><td class="r ${signCls(profit(s))}">${inr(profit(s))}</td><td class="r ${signCls(profit(s))}">${pct(profit(s) / cost(s) * 100, 1)}</td><td><button class="btn small ghost" data-undo="${s.id}">Undo</button></td></tr>`), 'No sales yet.')}
       ${skipped.length ? `<details style="margin-top:14px"><summary>Skipped (${skipped.length})</summary>${table([['Stock'], ['Scan'], ['Signal'], ['']], skipped.map((s) => `<tr><td>${chart(s.symbol)}</td><td>${scanTag(s.scan)}</td><td>${day(s.signalDate)}</td><td><button class="btn small ghost" data-undo="${s.id}">Put back</button> <button class="btn small ghost danger" data-del="${s.id}">Delete</button></td></tr>`), '')}</details>` : ''}
-      ${coveredDone.length ? `<details style="margin-top:14px"><summary>On A but already on B (${coveredDone.length})</summary>${table([['Stock'], ['Scan'], ['Signal'], ['B entry']], coveredDone.map((s) => `<tr><td>${chart(s.symbol)}</td><td>${scanTag(s.scan)}</td><td>${day(s.signalDate)}</td><td>${esc(partner(s, 'B')?.status || 'removed')}</td></tr>`), '')}</details>` : ''}</div>
+      ${coveredDone.length ? `<details style="margin-top:14px"><summary>On ${esc(nameOf('A'))} but already on ${esc(nameOf('B'))} (${coveredDone.length})</summary>${table([['Stock'], ['Scan'], ['Signal'], [`${esc(nameOf('B'))} entry`]], coveredDone.map((s) => `<tr><td>${chart(s.symbol)}</td><td>${scanTag(s.scan)}</td><td>${day(s.signalDate)}</td><td>${esc(partner(s, 'B')?.status || 'removed')}</td></tr>`), '')}</details>` : ''}</div>
     <div class="grid2">
       <div class="card"><h3>Alerts</h3><p class="sub">Sent when Chartink finds a stock, and when a purchase reaches a year.</p>
         <p id="sgpush"></p>
         <label class="toggle"><input type="checkbox" id="sgemail" ${set.emailOn ? 'checked' : ''}>Email me too</label>
         ${set.emailReady && set.hasEmail ? '' : `<p class="note warn">${set.emailReady ? 'Add your email on the Household page to get these.' : 'Email isn\'t set up on this site yet, so use notifications.'}</p>`}
-        <div class="row" style="margin-top:14px"><div><label class="f" for="sgamt">Amount per signal (₹)</label><input class="input num" id="sgamt" type="number" min="1" value="${set.amount}"></div><div><label class="f" for="sgchg">Charges per trade (₹)</label><input class="input num" id="sgchg" type="number" min="0" value="${set.charge}"></div></div>
+        <h4 style="margin:18px 0 4px">Amount per signal (₹)</h4><p class="note" style="margin:0 0 8px">For each scan. Leave one blank to use the default.</p>
+        <div class="sg-amts">${[...scanNames].map(([k, name]) => `<label class="f" for="sga-${esc(k)}">${esc(name)}</label><input class="input num" id="sga-${esc(k)}" data-scan="${esc(name)}" type="number" min="1" step="any" placeholder="${set.amount}" value="${set.amounts?.[k] ?? ''}">`).join('')}
+          <label class="f" for="sgamt">Default, for any other scan</label><input class="input num" id="sgamt" type="number" min="1" value="${set.amount}"></div>
+        <div style="margin-top:12px"><label class="f" for="sgchg">Charges per trade (₹)</label><input class="input num" id="sgchg" type="number" min="0" value="${set.charge}" style="max-width:160px"><p class="note" style="margin:4px 0 0">The same for every scan.</p></div>
         <div class="row tight" style="margin-top:12px"><button class="btn primary" id="sgsave">Save</button><button class="btn" id="sgtest">Send a test alert</button></div></div>
       <div class="card"><h3>Connect Chartink</h3><p class="sub">${set.lastReceived ? `Last alert received ${esc(new Date(set.lastReceived).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }))}.` : 'Nothing received from Chartink yet.'}</p>
         <label class="f" for="sglink">Your webhook address</label><div class="row tight"><input class="input" id="sglink" readonly value="${esc(location.origin + set.hookPath)}" style="flex:1 1 auto;min-width:0"><button class="btn" id="sgcopy">Copy</button></div>
@@ -86,7 +99,7 @@ export async function renderSignals(main, { S, refreshBadges }) {
   });
   act('del', async (id) => { if (!confirm(`Delete the ${find(id).symbol} signal?`)) return; await api('DELETE', `/api/signals/${id}`); again(); });
   act('buy', async (id) => {
-    const s = find(id), q = s.qty ?? (s.signalPrice ? Math.floor(set.amount / s.signalPrice) || '' : '');
+    const s = find(id), q = s.qty ?? (s.signalPrice ? Math.floor(amountFor(s.scan) / s.signalPrice) || '' : '');
     form(`${s.status === 'bought' ? 'Edit' : 'Record'} purchase: ${s.symbol}`, [['qty', 'Shares', 'number', q], ['price', 'Price paid (₹)', 'number', s.buyPrice ?? ''], ['date', 'Date bought', 'date', s.buyDate ?? d.today]], async (v) => {
       const r = await api('PUT', `/api/signals/${id}`, { action: 'buy', ...v }); toast(`Saved. Sell alert on ${day(r.sellDue)}.`);
     });
@@ -96,7 +109,7 @@ export async function renderSignals(main, { S, refreshBadges }) {
     form(`Record sale: ${s.symbol}`, [['price', 'Price sold at (₹)', 'number', ''], ['date', 'Date sold', 'date', d.today]], async (v) => { await api('PUT', `/api/signals/${id}`, { action: 'sell', ...v }); toast('Sale saved'); }, `All ${s.qty} shares, bought at ${inr(s.buyPrice, 2)}.`);
   });
   $('#sgadd').onclick = () => form('Add a signal', [['symbol', 'NSE symbol', 'text', ''], ['signalDate', 'Signal date', 'date', d.today], ['price', 'Price (₹, optional)', 'number', ''], ['scan', 'Scan', 'text', scanView !== 'all' ? scanView : '']], async (v) => { await api('POST', '/api/signals', v); toast('Signal added'); }, 'For a signal that Chartink didn\'t send.');
-  $('#sgsave').onclick = async () => { try { await api('PUT', '/api/signals/settings', { amount: $('#sgamt').value, charge: $('#sgchg').value, emailOn: $('#sgemail').checked }); toast('Saved'); again(); } catch (e) { toast(e.message); } };
+  $('#sgsave').onclick = async () => { try { await api('PUT', '/api/signals/settings', { amount: $('#sgamt').value, amounts: Object.fromEntries([...main.querySelectorAll('[data-scan]')].map((i) => [i.dataset.scan, i.value])), charge: $('#sgchg').value, emailOn: $('#sgemail').checked }); toast('Saved'); again(); } catch (e) { toast(e.message); } };
   $('#sgtest').onclick = async () => { try { const r = await api('POST', '/api/signals/test'); const to = [r.pushed && `${r.pushed} device${r.pushed === 1 ? '' : 's'}`, r.emailed && 'your email'].filter(Boolean); toast(to.length ? `Test sent to ${to.join(' and ')}` : 'Not sent: turn on notifications or email first'); } catch (e) { toast(e.message); } };
   $('#sgcopy').onclick = async () => { try { await navigator.clipboard.writeText($('#sglink').value); toast('Copied'); } catch { $('#sglink').select(); toast('Press and hold to copy'); } };
   $('#sgnew').onclick = async () => { if (!confirm('Make a new address? The old one stops working, so you\'ll need to paste the new one into each Chartink alert.')) return; try { await api('POST', '/api/signals/new-link'); again(); } catch (e) { toast(e.message); } };
