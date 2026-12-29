@@ -483,3 +483,12 @@ table.t tr.pickrow td { border-bottom: 2px solid var(--accent); }
 }
 .sg-amts { display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 6px 12px; align-items: center; }
 .sg-amts .f { margin: 0; overflow-wrap: anywhere; }
+/* sortable tables everywhere */
+table.t:not([data-nosort]) thead th:not(:empty) { cursor: pointer; user-select: none; }
+table.t:not([data-nosort]) thead th:not(:empty):hover { color: var(--text); }
+.sort-ind { color: var(--accent); }
+/* summary figures with a breakdown */
+.stat.has-bd { cursor: pointer; position: relative; transition: border-color .15s, box-shadow .15s; }
+.stat.has-bd:hover, .stat.has-bd:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); outline: none; }
+.stat.has-bd::after { content: 'Breakdown ›'; position: absolute; top: 10px; right: 12px; font-size: 11px; color: var(--accent); opacity: .75; }
+@media (max-width: 700px) { .stat.has-bd::after { content: '›'; font-size: 16px; top: 6px; } }

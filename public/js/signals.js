@@ -1,5 +1,5 @@
 // Chartink signals page: what to buy, what is held, and what is due to sell.
-import { api, esc, inr, num, pct, signCls, toast, openModal, possessive } from './util.js';
+import { api, esc, inr, num, pct, signCls, toast, openModal, possessive, breakdownModal, breakdownOn } from './util.js';
 
 const day = (d) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '–');
 const daysTo = (a, b) => Math.round((new Date(b) - new Date(a)) / 864e5);
@@ -123,6 +123,28 @@ export async function renderSignals(main, { S, refreshBadges }) {
   $('#sgcopy').onclick = async () => { try { await navigator.clipboard.writeText($('#sglink').value); toast('Copied'); } catch { $('#sglink').select(); toast('Press and hold to copy'); } };
   $('#sgnew').onclick = async () => { if (!confirm('Make a new address? The old one stops working, so you\'ll need to paste the new one into each Chartink alert.')) return; try { await api('POST', '/api/signals/new-link'); again(); } catch (e) { toast(e.message); } };
   drawPush($('#sgpush'));
+
+  // Breakdowns behind the four figures, by scan
+  const byScan = (rows, f) => [...new Set(rows.map((s) => s.scan))].sort().map((sc) => f(sc, rows.filter((s) => s.scan === sc)));
+  const money = (x) => ({ html: inr(x), sort: x });
+  const signed = (x) => ({ html: `<span class="${signCls(x)}">${inr(x)}</span>`, sort: x });
+  const st = main.querySelectorAll('.stats .stat');
+  breakdownOn(st[0], () => breakdownModal('To buy', `${fresh.length} signal${fresh.length === 1 ? '' : 's'}, about ${inr(fresh.reduce((a, s) => a + amountFor(s.scan), 0))} at each scan's amount.`, [
+    { title: 'By scan', head: [['Scan'], ['Signals', 1], ['Amount each', 1], ['Total', 1]], rows: byScan(fresh, (sc, r) => [scanTag(sc), r.length, money(amountFor(sc)), money(r.length * amountFor(sc))]) },
+    { title: 'Each signal', head: [['Stock'], ['Scan'], ['Signal'], ['Price', 1], ['Shares', 1], ['Cost', 1]], rows: fresh.map((s) => { const q = s.signalPrice ? Math.floor(amountFor(s.scan) / s.signalPrice) : null; return [chart(s.symbol), scanTag(s.scan), day(s.signalDate), num(s.signalPrice, 2), q ?? '–', q ? money(q * s.signalPrice) : '–']; }) },
+  ]));
+  breakdownOn(st[1], () => breakdownModal('Due to sell', `${due.length} held for a year${later.length ? `; next one after that is due ${day(later[0].sellDue)}` : ''}.`, [
+    { title: 'Due now', head: [['Stock'], ['Scan'], ['Bought'], ['Sell on'], ['Invested', 1]], rows: due.map((s) => [chart(s.symbol), scanTag(s.scan), day(s.buyDate), day(s.sellDue), money(cost(s))]) },
+    { title: 'Coming up', head: [['Stock'], ['Scan'], ['Sell on'], ['In', 1], ['Invested', 1]], rows: later.slice(0, 50).map((s) => [chart(s.symbol), scanTag(s.scan), day(s.sellDue), { html: `${daysTo(d.today, s.sellDue)} days`, sort: daysTo(d.today, s.sellDue) }, money(cost(s))]) },
+  ]));
+  breakdownOn(st[2], () => breakdownModal('Invested now', `${inr(invested)} in ${held.length} purchase${held.length === 1 ? '' : 's'} not yet sold, at the prices you paid.`, [
+    { title: 'By scan', head: [['Scan'], ['Purchases', 1], ['Invested', 1], ['Share', 1]], rows: byScan(held, (sc, r) => { const v = r.reduce((a, s) => a + cost(s), 0); return [scanTag(sc), r.length, money(v), { html: invested ? pct(v / invested * 100, 1) : '–', sort: v }]; }), foot: ['Total', held.length, inr(invested), '100%'] },
+    { title: 'By stock', head: [['Stock'], ['Purchases', 1], ['Shares', 1], ['Invested', 1]], rows: [...new Set(held.map((s) => s.symbol))].map((sym) => { const r = held.filter((s) => s.symbol === sym); return [chart(sym), r.length, num(r.reduce((a, s) => a + s.qty, 0), 0), money(r.reduce((a, s) => a + cost(s), 0))]; }) },
+  ]));
+  breakdownOn(st[3], () => breakdownModal('Profit from sales', sold.length ? `${inr(booked)} after charges on ${inr(soldCost)} invested (${pct(booked / soldCost * 100, 1)}). ${wins} of ${sold.length} made money.` : 'No sales recorded yet.', [
+    { title: 'By scan', head: [['Scan'], ['Sales', 1], ['Made money', 1], ['Invested', 1], ['Profit', 1], ['Profit %', 1]], rows: byScan(sold, (sc, r) => { const p = r.reduce((a, s) => a + profit(s), 0), c = r.reduce((a, s) => a + cost(s), 0); return [scanTag(sc), r.length, r.filter((s) => profit(s) > 0).length, money(c), signed(p), { html: `<span class="${signCls(p)}">${pct(p / c * 100, 1)}</span>`, sort: p / c }]; }) },
+    { title: 'Each sale', head: [['Stock'], ['Scan'], ['Sold'], ['Invested', 1], ['Charges', 1], ['Profit', 1]], rows: sold.map((s) => [chart(s.symbol), scanTag(s.scan), day(s.sellDate), money(cost(s)), money(s.charge), signed(profit(s))]) },
+  ]));
 
   function form(title, fields, save, note = '') {
     openModal(`<h3>${esc(title)}</h3>${note ? `<p class="note">${esc(note)}</p>` : ''}<form id="sgform">${fields.map(([k, l, t, v]) => `<label class="f" for="sf-${k}" style="margin-top:10px">${esc(l)}</label><input class="input" id="sf-${k}" name="${k}" type="${t}" ${t === 'number' ? 'step="any" min="0" inputmode="decimal"' : ''} ${t === 'date' ? `max="${d.today}"` : ''} value="${esc(v)}">`).join('')}

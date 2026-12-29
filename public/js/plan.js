@@ -1,7 +1,7 @@
 // Monthly plan: a saved plan per person per month, with several funds per section, a Nifty 50
 // share schedule (like the Excel "Monthly Schedule" sheet), the US basket, and recording/editing
 // of what was actually bought.
-import { api, esc, inr, num, pct, today, thisMonth, monthLabel, toast, openModal, waitForXLSX, possessive, vrTrackerNote } from './util.js';
+import { api, esc, inr, num, pct, today, thisMonth, monthLabel, toast, openModal, waitForXLSX, possessive, vrTrackerNote, breakdownModal, breakdownOn } from './util.js';
 import { SLOTS } from './ranking.js';
 import { loadDataset } from './tickertape.js';
 import { usPriceLookup } from './stocks.js';
@@ -147,13 +147,14 @@ export async function renderPlan(main, ctx) {
 
   const planned = sum(lines, 'amount');
   const recorded = sum(transactions, 'amount');
+  let niftyBd = null; // filled in by the Nifty 50 section, for its breakdowns
   main.innerHTML = `
     <div class="page-head"><div><h2>${esc(possessive(S.me.name))} monthly plan</h2><p>Plan for ${esc(monthLabel(month))}: what's due this month and what you bought.</p></div><div class="grow"></div>
       <div class="row tight" style="flex:0 0 auto"><button class="btn" id="mprev" title="Previous month">‹</button>
       <div><label class="f" for="pm">Month</label><input class="input" type="month" id="pm" value="${month}"></div><button class="btn" id="mnext" title="Next month">›</button></div></div>
     ${draft ? `<div class="card" style="border-color:var(--accent)"><b>Draft for ${esc(monthLabel(month))}.</b> <span class="note">Based on ${previous ? `${esc(monthLabel(previous.month))}'s plan` : 'your Setup allocation'}. It's saved when you change or record anything.</span>
       <div class="row tight" style="margin-top:8px"><button class="btn primary small" id="keepdraft">Save this plan</button>${previous ? '<button class="btn small" id="draftalloc">Use my Setup allocation instead</button>' : ''}</div></div>` : ''}
-    <div class="stats">
+    <div class="stats" id="planstats">
       <div class="stat"><div class="k">Planned</div><div class="v">${inr(planned)}</div><div class="d">${planned !== s.monthlyTotal ? `<span class="warn">Setup says ${inr(s.monthlyTotal)}</span>` : 'matches Setup'}</div></div>
       <div class="stat"><div class="k">Recorded</div><div class="v">${inr(recorded)}</div><div class="d">${planned ? Math.round(recorded / planned * 100) : 0}% of plan</div></div>
       <div class="stat"><div class="k">${recorded > planned ? 'Over plan by' : 'Still to invest'}</div><div class="v ${recorded > planned ? 'warn' : ''}">${inr(Math.abs(planned - recorded))}</div><div class="d">${recorded > planned ? 'extra purchases this month' : 'left in this month\'s budget'}</div></div>
@@ -239,6 +240,7 @@ export async function renderPlan(main, ctx) {
     const np = S.settings.niftyPlan || { mode: 'monthly' };
     const whole = np.mode === 'whole';
     const nb = niftyBudget(S, month, line, tx);
+    niftyBd = { nb, tx, whole: np.mode === 'whole' };
     const { rows, skip, extras } = nb;
     const boughtOf = (sym) => tx.filter((t) => t.assetId === sym);
     const extraSyms = new Set(extras.map((x) => x.symbol));
@@ -260,7 +262,7 @@ export async function renderPlan(main, ctx) {
     return `<div class="card">${head(`<button class="btn small primary" id="naddstock">+ <span class="lg">Add a Nifty 50 stock</span><span class="sh">Stock</span></button><button class="btn small" id="niftyplan"><span class="lg">Edit Nifty 50 plan</span><span class="sh">Edit plan</span></button>${whole ? '<button class="btn small" id="niftysched"><span class="lg">Full schedule</span><span class="sh">Schedule</span></button>' : ''}${S.me.role === 'admin' ? '<button class="btn small" id="niftyupd"><span class="lg">Update prices</span><span class="sh">Prices</span></button>' : ''}<button class="btn small danger" data-drop="${line.id}">Drop</button>`)}
       <div class="row" style="align-items:flex-end;margin-bottom:10px;flex-wrap:wrap">
         <div style="flex:0 0 190px"><label class="f">Budget this month (₹)</label><input class="input num amt" data-line="${line.id}" type="number" min="0" step="100" value="${line.amount}"></div>
-        <div class="stats" style="flex:1 1 460px;margin:0">
+        <div class="stats" id="niftystats" style="flex:1 1 460px;margin:0">
           <div class="stat"><div class="k">Planned buys</div><div class="v">${inr(nb.planned)}</div><div class="d">${nb.count} stock${nb.count === 1 ? '' : 's'}${skip.size ? ` · ${skip.size} skipped` : ''}${extras.length ? ` · ${extras.length} added` : ''}</div></div>
           <div class="stat"><div class="k">${left < 0 ? 'Over budget by' : 'Budget remaining'}</div><div class="v ${left < 0 ? 'neg' : 'pos'}">${inr(Math.abs(left))}</div><div class="d">after the planned buys</div></div>
           <div class="stat"><div class="k">Bought so far</div><div class="v">${inr(nb.bought)}</div><div class="d">${leftToBuy < 0 ? `<span class="warn">${inr(-leftToBuy)} over budget</span>` : `${inr(leftToBuy)} left to spend`}</div></div>
@@ -282,6 +284,41 @@ export async function renderPlan(main, ctx) {
   document.getElementById('mprev').onclick = () => go(addMonths(month, -1));
   document.getElementById('mnext').onclick = () => go(addMonths(month, 1));
   document.getElementById('keepdraft')?.addEventListener('click', () => save('Plan saved'));
+  wirePlanBreakdowns();
+
+  // Breakdowns behind the month's figures and the Nifty 50 budget figures
+  function wirePlanBreakdowns() {
+    const sections = [...new Set([...lines.map((l) => l.slot), ...transactions.map((t) => t.slot)])].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
+    const per = sections.map((k) => { const p = sum(lines.filter((l) => l.slot === k), 'amount'), r = sum(transactions.filter((t) => t.slot === k), 'amount'); return { k, p, r, d: p - r }; });
+    const money = (x) => ({ html: inr(x), sort: x });
+    const diff = (x) => ({ html: x === 0 ? '–' : x > 0 ? inr(x) : `<span class="warn">${inr(-x)} over</span>`, sort: x });
+    const label = (k) => esc(SLOTS[k]?.label || k);
+    const bySection = { title: 'By section', head: [['Section'], ['Planned', 1], ['Recorded', 1], ['Still to invest', 1]], rows: per.map((x) => [label(x.k), money(x.p), money(x.r), diff(x.d)]), foot: ['Total', inr(planned), inr(recorded), planned >= recorded ? inr(planned - recorded) : `<span class="warn">${inr(recorded - planned)} over</span>`] };
+    const st = main.querySelectorAll('#planstats .stat');
+    breakdownOn(st[0], () => breakdownModal(`Planned for ${monthLabel(month)}`, `${inr(planned)} across ${lines.length} line${lines.length === 1 ? '' : 's'}. Setup's monthly amount is ${inr(s.monthlyTotal)}${planned !== s.monthlyTotal ? ` (${planned > s.monthlyTotal ? 'over by ' + inr(planned - s.monthlyTotal) : 'under by ' + inr(s.monthlyTotal - planned)})` : ''}.`, [
+      { title: 'By section', head: [['Section'], ['Planned', 1], ['Share', 1], ['Setup target', 1]], rows: per.map((x) => [label(x.k), money(x.p), { html: planned ? pct(x.p / planned * 100, 1) : '–', sort: x.p }, s.alloc?.[x.k] !== undefined ? `${s.alloc[x.k]}%` : '–']), foot: ['Total', inr(planned), '100%', ''] },
+      { title: 'Each line', head: [['Section'], ['Fund or basket'], ['Planned', 1]], rows: [...lines].sort((a, b) => ORDER.indexOf(a.slot) - ORDER.indexOf(b.slot)).map((l) => [label(l.slot), esc(l.assetName || SLOTS[l.slot]?.label || ''), money(l.amount)]) },
+    ]));
+    breakdownOn(st[1], () => breakdownModal(`Recorded in ${monthLabel(month)}`, `${inr(recorded)} in ${transactions.length} purchase${transactions.length === 1 ? '' : 's'}${planned ? `, ${Math.round(recorded / planned * 100)}% of the plan` : ''}.`, [
+      bySection,
+      { title: 'Each purchase', head: [['Date'], ['Section'], ['Holding'], ['Units', 1], ['Price', 1], ['Amount', 1]], rows: [...transactions].sort((a, b) => b.tradeDate.localeCompare(a.tradeDate)).map((t) => [esc(t.tradeDate), label(t.slot), esc(t.assetName), num(t.units, 4), num(t.price, 2), money(t.amount)]) },
+    ]));
+    breakdownOn(st[2], () => breakdownModal(recorded > planned ? 'Over plan by' : 'Still to invest', recorded > planned ? `Recorded ${inr(recorded)} − planned ${inr(planned)} = ${inr(recorded - planned)} more than planned this month.` : `Planned ${inr(planned)} − recorded ${inr(recorded)} = ${inr(planned - recorded)} still to invest this month.`, [
+      { ...bySection, note: 'A section over its plan shows how much over; it offsets what other sections still need.' },
+    ]));
+    if (!niftyBd) return;
+    const { nb, tx, whole } = niftyBd, ns = main.querySelectorAll('#niftystats .stat');
+    const qty = (q) => (whole ? num(q, 0) : num(q, 4));
+    const planRows = nb.rows.filter((r) => !nb.skip.has(r.symbol) && r.qty > 0 && !nb.extras.some((x) => x.symbol === r.symbol)).map((r) => [`<b>${esc(r.symbol)}</b>`, qty(r.qty), num(r.ltp, 2), money(r.cost), tx.some((t) => t.assetId === r.symbol) ? '<span class="badge good">bought</span>' : '']);
+    const extraRows = nb.extras.map((r) => [`<b>${esc(r.symbol)}</b> <span class="badge good">added</span>`, qty(r.qty), num(r.ltp, 2), money(r.cost), tx.some((t) => t.assetId === r.symbol) ? '<span class="badge good">bought</span>' : '']);
+    const planSec = { title: 'Planned buys', head: [['Stock'], ['Shares', 1], ['Price', 1], ['Cost', 1], ['']], rows: [...planRows, ...extraRows], foot: ['Total', '', '', inr(nb.planned), ''] };
+    const skipped = nb.skip.size ? { title: 'Skipped this month', head: [['Stock']], rows: [...nb.skip].map((x) => [esc(x)]) } : null;
+    const boughtSec = { title: 'Bought', head: [['Date'], ['Stock'], ['Shares', 1], ['Price paid', 1], ['Amount', 1]], rows: [...tx].sort((a, b) => b.tradeDate.localeCompare(a.tradeDate)).map((t) => [esc(t.tradeDate), `<b>${esc(t.assetId)}</b>`, qty(t.units), num(t.price, 2), money(t.amount)]), foot: ['Total', '', '', '', inr(nb.bought)] };
+    const left = nb.budget - nb.planned, leftToBuy = nb.budget - nb.bought;
+    breakdownOn(ns[0], () => breakdownModal('Planned buys', `${inr(nb.planned)} for ${nb.count} stock${nb.count === 1 ? '' : 's'}, at the latest prices.`, [planSec, skipped]));
+    breakdownOn(ns[1], () => breakdownModal(left < 0 ? 'Over budget by' : 'Budget remaining', `Budget ${inr(nb.budget)} − planned buys ${inr(nb.planned)} = ${left < 0 ? `<span class="warn">${inr(-left)} over</span>` : inr(left)}.${left < 0 ? ' Skip a stock, or change the budget, to bring it back.' : ''}`, [planSec]));
+    breakdownOn(ns[2], () => breakdownModal('Bought so far', `${inr(nb.bought)} spent of the ${inr(nb.budget)} budget: ${leftToBuy < 0 ? `<span class="warn">${inr(-leftToBuy)} over</span>` : `${inr(leftToBuy)} left`}.`, [boughtSec]));
+  }
   document.getElementById('draftalloc')?.addEventListener('click', async () => { lines.splice(0, lines.length, ...fromAllocation(ctx)); await save('Plan built from your allocation'); });
   document.getElementById('copyprev')?.addEventListener('click', async () => {
     if (!confirm(`Replace this month's plan with ${monthLabel(previous.month)}'s? Purchases you've recorded stay as they are.`)) return;

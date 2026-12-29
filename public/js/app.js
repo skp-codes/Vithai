@@ -1,5 +1,5 @@
 // Vithai front-end: a small single-page app with hash routes.
-import { api, esc, inr, num, pct, signCls, today, thisMonth, monthLabel, toast, openModal, xirr, waitForXLSX, possessive, vrTrackerNote, VR_TRACKER_URL as VR_TRACKER } from './util.js'; // eslint-disable-line no-unused-vars
+import { api, esc, inr, num, pct, signCls, today, thisMonth, monthLabel, toast, openModal, xirr, waitForXLSX, possessive, vrTrackerNote, VR_TRACKER_URL as VR_TRACKER, enableTableSort, breakdownModal, breakdownOn } from './util.js'; // eslint-disable-line no-unused-vars
 import { METRICS, SLOTS, DEFAULT_CRITERIA, rankFunds } from './ranking.js';
 import { renderStocks, usPriceLookup } from './stocks.js'; // eslint-disable-line no-unused-vars
 import { renderPlan, recordModal } from './plan.js';
@@ -809,7 +809,53 @@ async function renderPortfolio(main) {
     ${tx.length ? purchasesCard(tx, !combined && portfolioMember === S.me.id, combined) : ''}`;
   document.getElementById('pmem')?.addEventListener('change', (e) => { portfolioMember = e.target.value; renderPortfolio(main); });
   wirePurchases(main, tx, () => renderPortfolio(main));
+  wirePortfolioBreakdowns(main, { tx, holdings, invested, value, gain, irr, combined });
   document.getElementById('pexport').onclick = () => exportModal(viewable, combined ? 'household' : portfolioMember);
+}
+
+// Breakdowns behind the four portfolio figures: by section, by member (household view) and by holding
+function wirePortfolioBreakdowns(main, { tx, holdings, invested, value, gain, irr, combined }) {
+  const price = new Map(holdings.map((h) => [h.id, h]));
+  const valueOf = (t) => { const h = price.get(t.assetId); return h?.priced ? t.units * h.price : t.amount; };
+  const group = (keyOf) => {
+    const g = new Map();
+    for (const t of tx) {
+      const k = keyOf(t), x = g.get(k) || { k, inv: 0, val: 0, n: 0, flows: [] };
+      x.inv += t.amount; x.val += valueOf(t); x.n++; x.flows.push({ date: t.tradeDate, amount: -t.amount }); g.set(k, x);
+    }
+    return [...g.values()].map((x) => ({ ...x, gain: x.val - x.inv, irr: xirr([...x.flows.sort((a, b) => a.date.localeCompare(b.date)), { date: today(), amount: x.val }]) }));
+  };
+  const slotName = (k) => SLOTS[k]?.label || k;
+  const bySlot = group((t) => t.slot).sort((a, b) => b.val - a.val);
+  const byWho = combined ? group((t) => t.who).sort((a, b) => b.val - a.val) : null;
+  const share = (x, total) => ({ html: total ? pct(x / total * 100, 1) : '–', sort: total ? x / total : 0 });
+  const money = (x) => ({ html: inr(x), sort: x });
+  const signed = (x) => ({ html: `<span class="${signCls(x)}">${inr(x)}</span>`, sort: x });
+  const pctOf = (g, inv) => ({ html: `<span class="${signCls(g)}">${inv ? pct(g / inv * 100) : '–'}</span>`, sort: inv ? g / inv : 0 });
+  const irrCell = (r) => ({ html: r === null ? '–' : `<span class="${signCls(r)}">${pct(r, 1)}</span>`, sort: r ?? '' });
+  const stats = main.querySelectorAll('.stats .stat');
+  const who = (label, rows) => rows && { title: 'By member', head: [['Member'], ...label], rows };
+  breakdownOn(stats[0], () => breakdownModal('Invested', `${inr(invested)} paid in ${tx.length} purchase${tx.length === 1 ? '' : 's'}, at the prices you entered.`, [
+    { title: 'By section', head: [['Section'], ['Invested', 1], ['Share', 1], ['Purchases', 1]], rows: bySlot.map((x) => [esc(slotName(x.k)), money(x.inv), share(x.inv, invested), x.n]), foot: ['Total', inr(invested), '100%', tx.length] },
+    who([['Invested', 1], ['Share', 1], ['Purchases', 1]], byWho?.map((x) => [esc(x.k), money(x.inv), share(x.inv, invested), x.n])),
+    { title: 'By year', head: [['Year'], ['Invested', 1], ['Purchases', 1]], rows: Object.entries(tx.reduce((a, t) => { const y = t.tradeDate.slice(0, 4); a[y] = a[y] || [0, 0]; a[y][0] += t.amount; a[y][1]++; return a; }, {})).sort((a, b) => b[0].localeCompare(a[0])).map(([y, [v, n]]) => [y, money(v), n]) },
+  ]));
+  breakdownOn(stats[1], () => breakdownModal('Current value', `${inr(value)} at the latest NAVs and prices. Holdings with no current price are counted at what you paid.`, [
+    { title: 'By section', head: [['Section'], ['Value', 1], ['Share', 1], ['Holdings', 1]], rows: bySlot.map((x) => [esc(slotName(x.k)), money(x.val), share(x.val, value), holdings.filter((h) => h.slot === x.k).length]), foot: ['Total', inr(value), '100%', holdings.length] },
+    who([['Value', 1], ['Share', 1]], byWho?.map((x) => [esc(x.k), money(x.val), share(x.val, value)])),
+    { title: 'Biggest holdings', head: [['Holding'], ['Section'], ['Value', 1], ['Share', 1], ['Priced', 1]], rows: [...holdings].sort((a, b) => b.value - a.value).map((h) => [esc(h.name), esc(SLOTS[h.slot]?.short || h.slot), money(h.value), share(h.value, value), h.priced ? 'latest price' : '<span class="warn">at cost</span>']) },
+  ]));
+  const gl = holdings.map((h) => ({ ...h, g: h.value - h.invested }));
+  breakdownOn(stats[2], () => breakdownModal('Gain', `${inr(value)} now − ${inr(invested)} paid = <b class="${signCls(gain)}">${inr(gain)}</b> (${invested ? pct(gain / invested * 100) : '–'}).`, [
+    { title: 'By section', head: [['Section'], ['Invested', 1], ['Value', 1], ['Gain', 1], ['Gain %', 1]], rows: bySlot.map((x) => [esc(slotName(x.k)), money(x.inv), money(x.val), signed(x.gain), pctOf(x.gain, x.inv)]), foot: ['Total', inr(invested), inr(value), `<span class="${signCls(gain)}">${inr(gain)}</span>`, invested ? pct(gain / invested * 100) : '–'] },
+    who([['Invested', 1], ['Value', 1], ['Gain', 1], ['Gain %', 1]], byWho?.map((x) => [esc(x.k), money(x.inv), money(x.val), signed(x.gain), pctOf(x.gain, x.inv)])),
+    { title: 'By holding', note: 'Biggest gains first; click a heading to sort another way.', head: [['Holding'], ['Section'], ['Invested', 1], ['Value', 1], ['Gain', 1], ['Gain %', 1]], rows: gl.sort((a, b) => b.g - a.g).map((h) => [esc(h.name), esc(SLOTS[h.slot]?.short || h.slot), money(h.invested), money(h.value), signed(h.g), pctOf(h.g, h.invested)]) },
+  ]));
+  const first = tx.map((t) => t.tradeDate).sort()[0];
+  breakdownOn(stats[3], () => breakdownModal('XIRR', `The yearly return that turns every purchase (on its own date) into today's value of ${inr(value)}. It allows for when the money went in, unlike Gain %. ${first ? `First purchase ${esc(first)}.` : ''} Under a year of history makes it jumpy.`, [
+    { title: 'By section', head: [['Section'], ['Invested', 1], ['Value', 1], ['XIRR', 1]], rows: bySlot.map((x) => [esc(slotName(x.k)), money(x.inv), money(x.val), irrCell(x.irr)]), foot: ['Total', inr(invested), inr(value), irr === null ? '–' : pct(irr, 1)] },
+    who([['Invested', 1], ['Value', 1], ['XIRR', 1]], byWho?.map((x) => [esc(x.k), money(x.inv), money(x.val), irrCell(x.irr)])),
+  ]));
 }
 
 // ---------------------------------------------------------------- portfolio export
@@ -1439,4 +1485,5 @@ function renderPending() {
   document.getElementById('lo').onclick = async () => { await api('POST', '/api/auth/logout'); location.reload(); };
 }
 
+enableTableSort();
 boot().catch((e) => { app.innerHTML = `<div class="boot">Couldn't load Vithai: ${esc(e.message)}</div>`; });
