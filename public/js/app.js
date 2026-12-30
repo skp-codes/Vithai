@@ -727,6 +727,17 @@ function fundDetail(code, main) {
 
 // ---------------------------------------------------------------- PORTFOLIO
 let portfolioMember = null;
+// CAGR for money put in on different dates: (value ÷ paid) ^ (1 ÷ years) − 1, where years is the
+// amount-weighted average time each rupee has been invested. Not shown under 3 months, where annualising misleads.
+function cagrOf(txs, value) {
+  const paid = txs.reduce((a, t) => a + t.amount, 0);
+  if (!paid || !txs.length || value <= 0) return { cagr: null, years: 0 };
+  const now = Date.parse(today());
+  const years = txs.reduce((a, t) => a + t.amount * (now - Date.parse(t.tradeDate)) / (365.25 * 864e5), 0) / paid;
+  return { cagr: years >= 0.25 ? ((value / paid) ** (1 / years) - 1) * 100 : null, years };
+}
+const yrs = (y) => (y >= 1 ? `${num(y, 1)} yr${y >= 1.05 ? 's' : ''}` : `${Math.round(y * 12)} mo`);
+
 async function renderPortfolio(main) {
   main.innerHTML = '<div class="boot" style="height:200px">Loading portfolio…</div>';
   const hh = await api('GET', '/api/household');
@@ -771,6 +782,8 @@ async function renderPortfolio(main) {
   const flows = tx.map((t) => ({ date: t.tradeDate, amount: -t.amount })).sort((a, b) => a.date.localeCompare(b.date));
   if (flows.length) flows.push({ date: today(), amount: value });
   const irr = xirr(flows);
+  const cg = cagrOf(tx, value);
+  for (const h of holdings) Object.assign(h, cagrOf(tx.filter((t) => t.assetId === h.id), h.value));
   const bySlot = Object.keys(SLOTS).filter((k) => k !== 'usstocks' || set.usSlot || holdings.some((h) => h.slot === k)).map((k) => {
     const v = holdings.filter((h) => h.slot === k).reduce((a, h) => a + h.value, 0);
     return { k, v, actual: value ? v / value * 100 : 0, target: set.alloc[k] || 0 };
@@ -788,6 +801,7 @@ async function renderPortfolio(main) {
       <div class="stat"><div class="k">Current value</div><div class="v">${inr(value)}</div></div>
       <div class="stat"><div class="k">Gain</div><div class="v ${signCls(gain)}">${inr(gain)}</div><div class="d ${signCls(gain)}">${invested ? pct(gain / invested * 100) : '–'}</div></div>
       <div class="stat"><div class="k">XIRR</div><div class="v ${signCls(irr)}">${irr === null ? '–' : pct(irr, 1)}</div><div class="d">Annualised, money-weighted</div></div>
+      <div class="stat"><div class="k">CAGR</div><div class="v ${signCls(cg.cagr)}">${cg.cagr === null ? '–' : pct(cg.cagr, 1)}</div><div class="d">${cg.cagr === null && tx.length ? 'under 3 months invested' : `money held ${yrs(cg.years)} on average`}</div></div>
     </div>
     <div class="grid2">
       <div class="card"><h3>Allocation</h3><p class="sub">Bar = current share of value; black line = target from Setup.</p>
@@ -802,28 +816,28 @@ async function renderPortfolio(main) {
       <tbody>${people.map((p) => { const hs = holdings.map((h) => { const mine = p.transactions.filter((t) => t.assetId === h.id); const u = mine.reduce((a, t) => a + t.units, 0), inv = mine.reduce((a, t) => a + t.amount, 0); return { inv, val: h.priced ? u * h.price : inv }; }); const inv = hs.reduce((a, x) => a + x.inv, 0), val = hs.reduce((a, x) => a + x.val, 0); return `<tr><td>${p.member.id === S.me.id ? 'Me' : esc(p.member.name)}</td><td class="r">${inr(p.settings.monthlyTotal)}</td><td class="r">${inr(inv)}</td><td class="r">${inr(val)}</td><td class="r ${signCls(val - inv)}">${inr(val - inv)}</td><td class="r">${value ? pct(val / value * 100, 1) : '–'}</td></tr>`; }).join('')}</tbody></table></div>
       <p class="note">Pick a member under "Showing" to see their own allocation and holdings.</p></div>` : ''}
     <div class="card"><h3>Holdings</h3>
-      <div class="tablewrap"><table class="t"><thead><tr><th>Slot</th><th>Holding</th><th class="r">Units</th><th class="r">Avg price paid</th><th class="r">Invested</th><th class="r">Latest price</th><th class="r">Value</th><th class="r">Gain</th><th class="r">Gain %</th></tr></thead>
-      <tbody>${holdings.sort((a, b) => b.value - a.value).map((h) => `<tr><td>${SLOTS[h.slot]?.short || h.slot}</td><td class="nm">${esc(h.name)}</td><td class="r">${num(h.units, 4)}</td><td class="r">${num(h.invested / h.units, 2)}</td><td class="r">${inr(h.invested)}</td><td class="r">${h.priced ? num(h.price, 2) : '<span class="warn" title="No current price; valued at cost">–</span>'}</td><td class="r">${inr(h.value)}</td><td class="r ${signCls(h.value - h.invested)}">${inr(h.value - h.invested)}</td><td class="r ${signCls(h.value - h.invested)}">${pct((h.value - h.invested) / h.invested * 100)}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">Record purchases on the Monthly plan page to see them here.</td></tr>'}</tbody>
-      ${holdings.length ? `<tfoot><tr><td colspan="4">Total</td><td class="r">${inr(invested)}</td><td></td><td class="r">${inr(value)}</td><td class="r ${signCls(gain)}">${inr(gain)}</td><td class="r ${signCls(gain)}">${invested ? pct(gain / invested * 100) : '–'}</td></tr></tfoot>` : ''}</table></div>
+      <div class="tablewrap"><table class="t"><thead><tr><th>Slot</th><th>Holding</th><th class="r">Units</th><th class="r">Avg price paid</th><th class="r">Invested</th><th class="r">Latest price</th><th class="r">Value</th><th class="r">Gain</th><th class="r">Gain %</th><th class="r" title="Yearly growth rate, over the average time your money has been in it">CAGR</th></tr></thead>
+      <tbody>${holdings.sort((a, b) => b.value - a.value).map((h) => `<tr><td>${SLOTS[h.slot]?.short || h.slot}</td><td class="nm">${esc(h.name)}</td><td class="r">${num(h.units, 4)}</td><td class="r">${num(h.invested / h.units, 2)}</td><td class="r">${inr(h.invested)}</td><td class="r">${h.priced ? num(h.price, 2) : '<span class="warn" title="No current price; valued at cost">–</span>'}</td><td class="r">${inr(h.value)}</td><td class="r ${signCls(h.value - h.invested)}">${inr(h.value - h.invested)}</td><td class="r ${signCls(h.value - h.invested)}">${pct((h.value - h.invested) / h.invested * 100)}</td><td class="r ${signCls(h.cagr)}" title="${h.cagr === null ? 'Under 3 months invested' : `Money held ${yrs(h.years)} on average`}">${h.cagr === null ? '–' : pct(h.cagr, 1)}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">Record purchases on the Monthly plan page to see them here.</td></tr>'}</tbody>
+      ${holdings.length ? `<tfoot><tr><td colspan="4">Total</td><td class="r">${inr(invested)}</td><td></td><td class="r">${inr(value)}</td><td class="r ${signCls(gain)}">${inr(gain)}</td><td class="r ${signCls(gain)}">${invested ? pct(gain / invested * 100) : '–'}</td><td class="r ${signCls(cg.cagr)}">${cg.cagr === null ? '–' : pct(cg.cagr, 1)}</td></tr></tfoot>` : ''}</table></div>
       <p class="note">What you paid is always the units and price you entered; new prices never change it. Gains are estimated at the latest prices: mutual funds and ETFs at the latest NAV from AMFI, Nifty 50 stocks at the prices from your latest Indian stocks upload (or Update prices), US stocks at the last Tickertape price × your rupee–dollar rate.</p></div>
     ${tx.length ? purchasesCard(tx, !combined && portfolioMember === S.me.id, combined) : ''}`;
   document.getElementById('pmem')?.addEventListener('change', (e) => { portfolioMember = e.target.value; renderPortfolio(main); });
   wirePurchases(main, tx, () => renderPortfolio(main));
-  wirePortfolioBreakdowns(main, { tx, holdings, invested, value, gain, irr, combined });
+  wirePortfolioBreakdowns(main, { tx, holdings, invested, value, gain, irr, cg, combined });
   document.getElementById('pexport').onclick = () => exportModal(viewable, combined ? 'household' : portfolioMember);
 }
 
 // Breakdowns behind the four portfolio figures: by section, by member (household view) and by holding
-function wirePortfolioBreakdowns(main, { tx, holdings, invested, value, gain, irr, combined }) {
+function wirePortfolioBreakdowns(main, { tx, holdings, invested, value, gain, irr, cg, combined }) {
   const price = new Map(holdings.map((h) => [h.id, h]));
   const valueOf = (t) => { const h = price.get(t.assetId); return h?.priced ? t.units * h.price : t.amount; };
   const group = (keyOf) => {
     const g = new Map();
     for (const t of tx) {
       const k = keyOf(t), x = g.get(k) || { k, inv: 0, val: 0, n: 0, flows: [] };
-      x.inv += t.amount; x.val += valueOf(t); x.n++; x.flows.push({ date: t.tradeDate, amount: -t.amount }); g.set(k, x);
+      x.inv += t.amount; x.val += valueOf(t); x.n++; x.flows.push({ date: t.tradeDate, amount: -t.amount }); (x.tx ||= []).push(t); g.set(k, x);
     }
-    return [...g.values()].map((x) => ({ ...x, gain: x.val - x.inv, irr: xirr([...x.flows.sort((a, b) => a.date.localeCompare(b.date)), { date: today(), amount: x.val }]) }));
+    return [...g.values()].map((x) => ({ ...x, gain: x.val - x.inv, irr: xirr([...x.flows.sort((a, b) => a.date.localeCompare(b.date)), { date: today(), amount: x.val }]), ...cagrOf(x.tx, x.val) }));
   };
   const slotName = (k) => SLOTS[k]?.label || k;
   const bySlot = group((t) => t.slot).sort((a, b) => b.val - a.val);
@@ -855,6 +869,12 @@ function wirePortfolioBreakdowns(main, { tx, holdings, invested, value, gain, ir
   breakdownOn(stats[3], () => breakdownModal('XIRR', `The yearly return that turns every purchase (on its own date) into today's value of ${inr(value)}. It allows for when the money went in, unlike Gain %. ${first ? `First purchase ${esc(first)}.` : ''} Under a year of history makes it jumpy.`, [
     { title: 'By section', head: [['Section'], ['Invested', 1], ['Value', 1], ['XIRR', 1]], rows: bySlot.map((x) => [esc(slotName(x.k)), money(x.inv), money(x.val), irrCell(x.irr)]), foot: ['Total', inr(invested), inr(value), irr === null ? '–' : pct(irr, 1)] },
     who([['Invested', 1], ['Value', 1], ['XIRR', 1]], byWho?.map((x) => [esc(x.k), money(x.inv), money(x.val), irrCell(x.irr)])),
+  ]));
+  const yrsCell = (y) => ({ html: yrs(y), sort: y });
+  breakdownOn(stats[4], () => breakdownModal('CAGR', `Yearly growth rate: (value ÷ paid) ^ (1 ÷ years) − 1. With purchases on different dates, "years" is the average time each rupee has been invested${cg.years ? ` (${yrs(cg.years)} here)` : ''}. ${inr(value)} from ${inr(invested)} gives ${cg.cagr === null ? '– (under 3 months invested, too short to annualise)' : pct(cg.cagr, 1)}. XIRR does the same job more exactly, using each purchase's own date, so the two usually differ a little.`, [
+    { title: 'By section', head: [['Section'], ['Invested', 1], ['Value', 1], ['Avg time held', 1], ['CAGR', 1]], rows: bySlot.map((x) => [esc(slotName(x.k)), money(x.inv), money(x.val), yrsCell(x.years), irrCell(x.cagr)]), foot: ['Total', inr(invested), inr(value), yrs(cg.years), cg.cagr === null ? '–' : pct(cg.cagr, 1)] },
+    who([['Invested', 1], ['Value', 1], ['Avg time held', 1], ['CAGR', 1]], byWho?.map((x) => [esc(x.k), money(x.inv), money(x.val), yrsCell(x.years), irrCell(x.cagr)])),
+    { title: 'By holding', head: [['Holding'], ['Section'], ['Invested', 1], ['Value', 1], ['Avg time held', 1], ['CAGR', 1]], rows: [...holdings].sort((a, b) => (b.cagr ?? -1e9) - (a.cagr ?? -1e9)).map((h) => [esc(h.name), esc(SLOTS[h.slot]?.short || h.slot), money(h.invested), money(h.value), yrsCell(h.years), irrCell(h.cagr)]) },
   ]));
 }
 
