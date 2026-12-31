@@ -70,6 +70,7 @@ async function route(request, env, url, ctx) {
   if (p === '/api/admin/ingest' && m === 'POST') return ingest(request, env);
   if (p === '/api/admin/ingest-history' && m === 'POST') return ingestHistory(request, env);
   if (p === '/api/admin/ingest-indexes' && m === 'POST') return ingestIndexes(request, env);
+  if (p === '/api/admin/ingest-prices' && m === 'POST') return ingestPrices(request, env);
 
   if (p.startsWith('/api/hooks/chartink/') && m === 'POST') return json(await chartinkHook(request, env, ctx, notify, p.slice(20)));
 
@@ -470,7 +471,7 @@ async function getFunds(env, me) {
   const [schemes, facts, meta] = await env.DB.batch([
     env.DB.prepare('SELECT code, name, amc, category, slot, nav, nav_date, metrics FROM schemes'),
     env.DB.prepare('SELECT code, source, data, updated_at FROM fund_facts'),
-    env.DB.prepare('SELECT key, value FROM meta WHERE key IN (?, ?, ?, ?)').bind('lastRefresh', `tickertapeUploadedAt:${hid}`, `tickertape:${hid}`, 'indexMembers'),
+    env.DB.prepare('SELECT key, value FROM meta WHERE key IN (?, ?, ?, ?, ?)').bind('lastRefresh', `tickertapeUploadedAt:${hid}`, `tickertape:${hid}`, 'indexMembers', 'stockPrices'),
   ]);
   const raw = Object.fromEntries(meta.results.map((r) => [r.key, r.value]));
   const metaMap = { lastRefresh: raw.lastRefresh, tickertapeUploadedAt: raw[`tickertapeUploadedAt:${hid}`] };
@@ -502,7 +503,7 @@ async function getFunds(env, me) {
     };
   });
   metaMap.tickertapeMatched = matched;
-  return json({ funds, meta: metaMap, indexMembers: raw.indexMembers ? JSON.parse(raw.indexMembers) : { in: {}, us: {} } });
+  return json({ funds, meta: metaMap, indexMembers: raw.indexMembers ? JSON.parse(raw.indexMembers) : { in: {}, us: {} }, stockPrices: raw.stockPrices ? JSON.parse(raw.stockPrices) : null });
 }
 
 const FACT_FIELDS = ['expenseRatio', 'aum', 'exitLoad', 'exitLoadText', 'status', 'notes', 'asOf'];
@@ -583,6 +584,18 @@ async function ingestIndexes(request, env) {
   cur.asOf = str(b.asOf, 40);
   await env.DB.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('indexMembers', ?)").bind(JSON.stringify(cur)).run();
   return json({ ok: true });
+}
+
+// NSE closing prices for every listed stock (from the daily bhavcopy): { asOf, prices: { SYMBOL: close } }
+async function ingestPrices(request, env) {
+  const auth = request.headers.get('authorization') || '';
+  if (!env.INGEST_TOKEN || !safeEqual(auth, `Bearer ${env.INGEST_TOKEN}`)) throw new HttpError(401, 'Bad ingest token');
+  const b = await body(request);
+  const prices = {};
+  for (const [k, v] of Object.entries(b.prices || {}).slice(0, 6000)) { const n = num(v); if (n > 0) prices[str(k, 20)] = n; }
+  if (Object.keys(prices).length < 100) throw new HttpError(400, 'Too few prices.');
+  await env.DB.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('stockPrices', ?)").bind(JSON.stringify({ asOf: str(b.asOf, 20), prices })).run();
+  return json({ ok: true, count: Object.keys(prices).length });
 }
 
 async function ingest(request, env) {

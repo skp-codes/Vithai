@@ -81,6 +81,9 @@ async function loadData() {
   S.meta = f.meta || {};
   S.nifty = n.stocks;
   S.indexMembers = f.indexMembers || { in: {}, us: {} };
+  // NSE closing prices from the daily refresh: newer than an upload, so Nifty 50 prices use them when they have the stock
+  S.stockPrices = f.stockPrices || null;
+  if (S.stockPrices?.prices) S.nifty = S.nifty.map((n) => (S.stockPrices.prices[n.symbol] ? { ...n, ltp: S.stockPrices.prices[n.symbol], ltpAsOf: S.stockPrices.asOf } : n));
   await migrateLegacy(S, saveSettings);
   await attachTickertape();
   S.loaded = true;
@@ -767,11 +770,11 @@ async function renderPortfolio(main) {
   const rate = set.usdInr || S.settings.usdInr;
   // Chartink trades: open ones count as holdings (at the latest Indian stock price); sold ones add their booked profit
   const sigs = data.signals || [];
-  let inPrice = (sym) => S.nifty.find((n) => n.symbol === sym)?.ltp ?? null;
-  if (sigs.some((x) => x.status === 'bought')) {
+  let inPrice = (sym) => S.stockPrices?.prices?.[sym] ?? S.nifty.find((n) => n.symbol === sym)?.ltp ?? null;
+  if (sigs.some((x) => x.status === 'bought' && !S.stockPrices?.prices?.[x.symbol])) {
     try {
       const ds = await loadDataset('in'), tc = ds.keys?.ticker, pc = ds.keys?.price;
-      if (tc && pc) { const m = new Map(ds.objects.map((o) => [normSym(o[tc]), o[pc]])), base = inPrice; inPrice = (sym) => m.get(normSym(sym)) ?? base(sym); }
+      if (tc && pc) { const m = new Map(ds.objects.map((o) => [normSym(o[tc]), o[pc]])), base = inPrice; inPrice = (sym) => base(sym) ?? m.get(normSym(sym)) ?? null; }
     } catch { /* Nifty 50 prices only; others at cost */ }
   }
   const ckTx = sigs.filter((x) => x.status === 'bought').map((x) => ({ slot: 'chartink', assetId: `ck:${x.symbol}`, assetName: x.symbol, tradeDate: x.buyDate, month: x.buyDate.slice(0, 7), units: x.qty, price: x.buyPrice, amount: x.qty * x.buyPrice, who: x.who, scan: x.scan }));
@@ -791,7 +794,14 @@ async function renderPortfolio(main) {
     const h = hold.get(t.assetId) || { slot: t.slot, id: t.assetId, name: t.assetName, units: 0, invested: 0, first: t.tradeDate };
     h.units += t.units; h.invested += t.amount; hold.set(t.assetId, h);
   }
-  const holdings = [...hold.values()].map((h) => { const p = priceOf(h); return { ...h, price: p, value: p !== null ? h.units * p : h.invested, priced: p !== null }; });
+  // When each price is from: fund NAV date, NSE close date, or the upload
+  const asOfOf = (h) => {
+    const id = h.id;
+    if (h.slot === 'chartink' || h.slot === 'nifty50') { const sym = h.slot === 'chartink' ? id.slice(3) : id; return S.stockPrices?.prices?.[sym] ? `NSE close ${S.stockPrices.asOf}` : 'your last upload'; }
+    if (h.slot === 'usstocks') return 'last Tickertape upload';
+    const f = S.funds.find((x) => x.code === id); return f?.navDate ? `NAV ${f.navDate}` : '';
+  };
+  const holdings = [...hold.values()].map((h) => { const p = priceOf(h); return { ...h, price: p, value: p !== null ? h.units * p : h.invested, priced: p !== null, asOf: p !== null ? asOfOf(h) : '' }; });
   const invested = holdings.reduce((a, h) => a + h.invested, 0);
   const value = holdings.reduce((a, h) => a + h.value, 0);
   const openGain = value - invested, gain = openGain + booked;
@@ -836,9 +846,9 @@ async function renderPortfolio(main) {
       <p class="note">Pick a member under "Showing" to see their own allocation and holdings.</p></div>` : ''}
     <div class="card"><h3>Holdings</h3>
       <div class="tablewrap"><table class="t"><thead><tr><th>Slot</th><th>Holding</th><th class="r">Units</th><th class="r">Avg price paid</th><th class="r">Invested</th><th class="r">Latest price</th><th class="r">Value</th><th class="r">Gain</th><th class="r">Gain %</th><th class="r" title="Yearly growth rate, over the average time your money has been in it">CAGR</th></tr></thead>
-      <tbody>${holdings.sort((a, b) => b.value - a.value).map((h) => `<tr><td>${SLOTS[h.slot]?.short || (h.slot === 'chartink' ? 'Chartink' : h.slot)}</td><td class="nm">${esc(h.name)}</td><td class="r">${num(h.units, 4)}</td><td class="r">${num(h.invested / h.units, 2)}</td><td class="r">${inr(h.invested)}</td><td class="r">${h.priced ? num(h.price, 2) : '<span class="warn" title="No current price; valued at cost">–</span>'}</td><td class="r">${inr(h.value)}</td><td class="r ${signCls(h.value - h.invested)}">${inr(h.value - h.invested)}</td><td class="r ${signCls(h.value - h.invested)}">${pct((h.value - h.invested) / h.invested * 100)}</td><td class="r ${signCls(h.cagr)}" title="${h.cagr === null ? 'Under 3 months invested' : `Money held ${yrs(h.years)} on average`}">${h.cagr === null ? '–' : pct(h.cagr, 1)}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">Record purchases on the Monthly plan page to see them here.</td></tr>'}</tbody>
+      <tbody>${holdings.sort((a, b) => b.value - a.value).map((h) => `<tr><td>${SLOTS[h.slot]?.short || (h.slot === 'chartink' ? 'Chartink' : h.slot)}</td><td class="nm">${esc(h.name)}</td><td class="r">${num(h.units, 4)}</td><td class="r">${num(h.invested / h.units, 2)}</td><td class="r">${inr(h.invested)}</td><td class="r" data-sort="${h.priced ? h.price : ''}">${h.priced ? `${num(h.price, 2)}${h.asOf ? `<span class="asof">${esc(h.asOf)}</span>` : ''}` : '<span class="warn" title="No current price; valued at cost">–</span>'}</td><td class="r">${inr(h.value)}</td><td class="r ${signCls(h.value - h.invested)}">${inr(h.value - h.invested)}</td><td class="r ${signCls(h.value - h.invested)}">${pct((h.value - h.invested) / h.invested * 100)}</td><td class="r ${signCls(h.cagr)}" title="${h.cagr === null ? 'Under 3 months invested' : `Money held ${yrs(h.years)} on average`}">${h.cagr === null ? '–' : pct(h.cagr, 1)}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">Record purchases on the Monthly plan page to see them here.</td></tr>'}</tbody>
       ${holdings.length ? `<tfoot><tr><td colspan="4">Total</td><td class="r">${inr(invested)}</td><td></td><td class="r">${inr(value)}</td><td class="r ${signCls(openGain)}">${inr(openGain)}</td><td class="r ${signCls(openGain)}">${invested ? pct(openGain / invested * 100) : '–'}</td><td class="r ${signCls(cg.cagr)}">${cg.cagr === null ? '–' : pct(cg.cagr, 1)}</td></tr></tfoot>` : ''}</table></div>
-      <p class="note">What you paid is always the units and price you entered; new prices never change it. Gains are estimated at the latest prices: mutual funds and ETFs at the latest NAV from AMFI, Nifty 50 stocks at the prices from your latest Indian stocks upload (or Update prices), US stocks at the last Tickertape price × your rupee–dollar rate, Chartink trades at the latest price in your Indian stocks upload.</p></div>
+      <p class="note">What you paid is always the units and price you entered; new prices never change it. Gains are estimated at the latest prices, refreshed twice a day: mutual funds, ETFs and gold at the latest NAV from AMFI; Nifty 50 stocks and Chartink trades at NSE's latest closing price${S.stockPrices?.asOf ? ` (${esc(S.stockPrices.asOf)})` : ''}, or your latest Indian stocks upload if NSE's isn't available; US stocks at the last Tickertape price × your rupee–dollar rate. The date under each price says which.</p></div>
     ${ckTx.length || ckSold.length ? `<div class="card"><h3>Chartink trades</h3><p class="sub">From <a href="#/signals">Chartink signals</a>; record buys and sales there. Counted in the figures at the top.</p>
       <div class="stats" style="margin:0">
         <div class="stat"><div class="k">Held now</div><div class="v">${inr(ckHold.reduce((a, h) => a + h.value, 0))}</div><div class="d">${ckTx.length} purchase${ckTx.length === 1 ? '' : 's'}, ${inr(ckTx.reduce((a, t) => a + t.amount, 0))} paid</div></div>

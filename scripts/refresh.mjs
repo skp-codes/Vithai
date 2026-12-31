@@ -16,6 +16,7 @@
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 import { parseHistory, computeMetrics, medianDaily, trackingError } from '../public/js/metrics.js';
 
 const args = process.argv.slice(2);
@@ -99,6 +100,54 @@ export function symbolsFromWikiTable(html, min = 20) {
   if (main) return main;
   return tables.map(read).sort((a, b) => b.length - a.length).find((x) => x.length >= min) || [];
 }
+// ---- NSE closing prices (the daily "bhavcopy"), for stock holdings: Nifty 50 and Chartink trades
+// Reads the first file of a zip (stored or deflated), using the central directory for sizes.
+export function unzipFirst(buf) {
+  const b = Buffer.from(buf);
+  let e = b.length - 22;
+  while (e >= 0 && b.readUInt32LE(e) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('not a zip');
+  const cd = b.readUInt32LE(e + 16);
+  if (b.readUInt32LE(cd) !== 0x02014b50) throw new Error('bad zip directory');
+  const method = b.readUInt16LE(cd + 10), size = b.readUInt32LE(cd + 20), local = b.readUInt32LE(cd + 42);
+  const start = local + 30 + b.readUInt16LE(local + 26) + b.readUInt16LE(local + 28);
+  const data = b.subarray(start, start + size);
+  return (method === 8 ? inflateRawSync(data) : data).toString('utf8');
+}
+// { SYMBOL: close } from a bhavcopy CSV (new UDiFF format, or the old one); EQ series preferred
+export function pricesFromBhav(csv) {
+  const lines = String(csv).trim().split(/\r?\n/);
+  const head = lines[0].split(',').map((h) => h.trim().toLowerCase());
+  const col = (...names) => names.map((n) => head.indexOf(n)).find((i) => i >= 0);
+  const iSym = col('tckrsymb', 'symbol'), iSer = col('sctysrs', 'series'), iCls = col('clspric', 'close'), iDate = col('traddt', 'timestamp');
+  if (iSym === undefined || iCls === undefined) return { prices: {}, date: null };
+  const prices = {}, rank = {}, pref = { EQ: 3, BE: 2, BZ: 1 };
+  let date = null;
+  for (const l of lines.slice(1)) {
+    const c = l.split(','), sym = (c[iSym] || '').trim(), px = Number(c[iCls]), ser = (c[iSer] || '').trim();
+    if (!sym || !(px > 0)) continue;
+    const r = pref[ser] ?? 0;
+    if (rank[sym] === undefined || r > rank[sym]) { prices[sym] = px; rank[sym] = r; }
+    if (!date && iDate !== undefined) date = (c[iDate] || '').trim();
+  }
+  return { prices, date };
+}
+async function nseClosingPrices() {
+  const d = new Date(Date.now() + 5.5 * 3600e3); // India time
+  for (let back = 0; back < 8; back++) {
+    const day = new Date(d.getTime() - back * 864e5);
+    if (day.getUTCDay() === 0 || day.getUTCDay() === 6) continue;
+    const ymd = day.toISOString().slice(0, 10).replace(/-/g, '');
+    try {
+      const res = await fetch(`https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_${ymd}_F_0000.csv.zip`, { headers: { 'User-Agent': UA, Accept: '*/*', Referer: 'https://www.nseindia.com/' } });
+      if (!res.ok) continue;
+      const { prices, date } = pricesFromBhav(unzipFirst(await res.arrayBuffer()));
+      if (Object.keys(prices).length > 500) return { asOf: date || `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6)}`, prices };
+    } catch (e) { console.warn(`  bhavcopy ${ymd}: ${e.message}`); }
+  }
+  return null;
+}
+
 async function getText(url) {
   const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: '*/*' } });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -250,6 +299,10 @@ async function main() {
   console.log(`  India: ${Object.entries(indexes.in).map(([k, v]) => `${k} ${v.length}`).join(', ') || 'none'}`);
   console.log(`  US: ${Object.entries(indexes.us).map(([k, v]) => `${k} ${v.length}`).join(', ') || 'none'}`);
 
+  console.log('Fetching NSE closing prices…');
+  const closes = await nseClosingPrices();
+  console.log(closes ? `  ${Object.keys(closes.prices).length} stocks, closing prices for ${closes.asOf}` : '  not available this time (kept the last ones)');
+
   const payload = { generatedAt: new Date().toISOString(), schemes: rows, seedFacts: facts, history, indexes };
   console.log(`Computed metrics for ${rows.length} schemes (${facts.length} with seed facts).`);
 
@@ -276,6 +329,12 @@ async function main() {
     if (!res.ok) { console.warn(`  month-end figures for ${h.month} not saved: HTTP ${res.status} ${await res.text()} (run the database update?)`); break; }
   }
   if (history.length) console.log(`  month-end figures uploaded for ${history.length} months`);
+  if (closes) {
+    const res = await fetch(`${base.replace(/\/$/, '')}/api/admin/ingest-prices`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(closes),
+    });
+    console.log(res.ok ? '  closing prices uploaded' : `  closing prices not saved: HTTP ${res.status}`);
+  }
   if (Object.keys(indexes.in).length || Object.keys(indexes.us).length) {
     const res = await fetch(`${base.replace(/\/$/, '')}/api/admin/ingest-indexes`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ asOf: payload.generatedAt, ...indexes }),

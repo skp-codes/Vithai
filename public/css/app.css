@@ -492,3 +492,4 @@ table.t:not([data-nosort]) thead th:not(:empty):hover { color: var(--text); }
 .stat.has-bd:hover, .stat.has-bd:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); outline: none; }
 .stat.has-bd::after { content: 'Breakdown ›'; position: absolute; top: 10px; right: 12px; font-size: 11px; color: var(--accent); opacity: .75; }
 @media (max-width: 700px) { .stat.has-bd::after { content: '›'; font-size: 16px; top: 6px; } }
+.asof { display: block; font-size: 10.5px; color: var(--muted); font-family: var(--sans, inherit); white-space: nowrap; }
