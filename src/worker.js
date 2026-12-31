@@ -412,7 +412,11 @@ async function memberPortfolio(env, me, id) {
   const target = await env.DB.prepare('SELECT id, name, share_dashboard, household_id FROM users WHERE id = ?').bind(id).first();
   if (!target || target.household_id !== me.household_id) throw new HttpError(404, 'Member not found.');
   if (target.id !== me.id && !target.share_dashboard) throw new HttpError(403, `${target.name} hasn't shared their dashboard.`);
-  return json({ member: { id: target.id, name: target.name }, settings: await getSettings(env, id), transactions: await listTx(env, id) });
+  // Chartink trades (bought, and sold for the profit booked), counted in the portfolio alongside the plan's purchases
+  const { results: sig } = await env.DB.prepare(`SELECT scan, symbol, status, buy_date, buy_price, qty, charge, sell_date, sell_price FROM signals
+    WHERE user_id = ? AND status IN ('bought', 'sold') AND qty > 0 AND buy_price > 0 ORDER BY buy_date`).bind(id).all();
+  const signals = sig.map((r) => ({ scan: r.scan, symbol: r.symbol, status: r.status, buyDate: r.buy_date, buyPrice: r.buy_price, qty: r.qty, charge: r.charge || 0, sellDate: r.sell_date, sellPrice: r.sell_price }));
+  return json({ member: { id: target.id, name: target.name }, settings: await getSettings(env, id), transactions: await listTx(env, id), signals });
 }
 
 // ---------------------------------------------------------------- settings
