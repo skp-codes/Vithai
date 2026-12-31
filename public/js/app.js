@@ -253,6 +253,7 @@ function drawTools() {
     ['📈', 'Compare funds', '#/funds'],
     ['📥', 'Load Tickertape data', '#/data'],
     ['⚙️', 'Change my allocation', '#/setup'],
+    ...(S.me?.siteAdmin ? [['↻', 'Refresh fund data and prices now', '#/site']] : []),
   ];
   t.innerHTML = `<div class="tools-head"><b>${svg(I.bolt, 16)} Quick actions</b><button class="iconbtn" id="toolsclose" aria-label="Close">${svg(I.close)}</button></div>
     <div class="tools-list">${acts.map(([e, l], i) => `<button class="tool" data-t="${i}"><span class="te">${e}</span><span>${esc(l)}</span></button>`).join('')}
@@ -1080,6 +1081,7 @@ async function renderData(main) {
   };
   main.innerHTML = `
     <div class="page-head"><div><h2>${mine()} data</h2><p>Load your Tickertape screener exports for mutual funds, Indian stocks and US stocks. Shared with everyone in ${esc(S.me.householdName)}.</p></div></div>
+    ${S.me.siteAdmin ? refreshCardHTML() : ''}
     <div class="card"><h3>What's loaded</h3>${dsError ? `<p class="err">${esc(dsError)}</p>` : ''}
       <div class="tablewrap"><table class="t"><thead><tr><th>Dataset</th><th>Loaded</th><th class="r">Rows</th><th class="r">Columns</th><th>Files</th></tr></thead>
       <tbody>${['mf', 'in', 'us'].map(status).join('')}</tbody></table></div>
@@ -1118,6 +1120,7 @@ async function renderData(main) {
       ${admin ? `<p class="sub">Select all the CSV files at once: every part, for any of the three screeners. Vithai works out which is which and joins the parts back together. After you choose the files, the next step has the <b>older exports, for Rank history only</b> box (ticked by default) and the month they're from; untick it to load this month's data.</p>
       <label class="btn primary"><input type="file" id="ttfiles" accept=".csv,.xlsx,.xls" multiple hidden>Choose files…</label>
       <div id="ttprev" style="margin-top:14px"></div>` : '<p class="sub">Only a household admin can load data.</p>'}</div>`;
+  if (S.me.siteAdmin) wireRefreshCard(main);
 
   // bookmarklet
   try {
@@ -1411,6 +1414,43 @@ navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data === 'op
 setInterval(() => { if (document.visibilityState === 'visible') refreshBadges(); }, 60000);
 
 // ---------------------------------------------------------------- SITE ADMIN
+// "Refresh data now": starts the GitHub refresh (NAVs, fund metrics, index lists, NSE closing prices)
+function refreshCardHTML() {
+  return `<div class="card" id="refreshcard"><h3>Data refresh</h3><p class="sub">Fund NAVs and metrics, index funds and ETFs, index member lists and NSE closing prices. Runs by itself twice a day (about 01:20 and 13:20 UK time).</p><div id="refreshbody" class="note">Checking…</div></div>`;
+}
+async function wireRefreshCard(main) {
+  const box = main.querySelector('#refreshbody');
+  if (!box) return;
+  const when = (iso) => (iso ? new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'never');
+  let timer = null;
+  const draw = async () => {
+    let d;
+    try { d = await api('GET', '/api/site/refresh'); } catch (e) { box.innerHTML = `<span class="warn">${esc(e.message)}</span>`; return; }
+    if (!main.isConnected || !main.contains(box)) return;
+    if (!d.configured) {
+      box.innerHTML = `Last refreshed <b>${esc(when(d.lastRefresh))}</b>.<br><br><b>To add a "Refresh data now" button here</b>, give Vithai a GitHub token once:
+        <ol style="margin:6px 0 0 18px;padding:0"><li>On GitHub: your picture → <b>Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token</b>.</li>
+        <li>Repository access: <b>Only select repositories → ${esc(d.repo)}</b>. Permissions → Repository → <b>Actions: Read and write</b>. Generate, and copy the token.</li>
+        <li>In <code>D:\OurApps\Vithai</code> run <code>npx.cmd wrangler secret put GITHUB_TOKEN</code> and paste it. Reload this page.</li></ol>`;
+      return;
+    }
+    const r = d.run, running = r && r.status !== 'completed';
+    const state = !r ? 'No runs yet.' : running ? `<span class="badge gold">${r.status === 'queued' ? 'Waiting to start' : 'Running'}</span> started ${esc(when(r.createdAt))} · usually 2–3 minutes`
+      : `Last run <b>${esc(when(r.updatedAt))}</b> ${r.conclusion === 'success' ? '<span class="badge good">finished</span>' : `<span class="badge bad">${esc(r.conclusion || 'stopped')}</span>`}${r.event === 'schedule' ? ' (scheduled)' : ''}`;
+    box.innerHTML = `<div class="row tight" style="align-items:center;flex-wrap:wrap;gap:10px"><button class="btn primary" id="refreshnow" ${running ? 'disabled' : ''}>${running ? 'Refreshing…' : '↻ Refresh data now'}</button>
+      <span>${state}</span>${r?.url ? ` <a href="${esc(r.url)}" target="_blank" rel="noopener">See the log</a>` : ''}</div>
+      <p class="note" style="margin:8px 0 0">Data last saved in Vithai: ${esc(when(d.lastRefresh))}.${running ? ' This updates by itself; reload the app when it finishes to see the new figures.' : ''}</p>`;
+    box.querySelector('#refreshnow')?.addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Starting…';
+      try { const x = await api('POST', '/api/site/refresh'); toast(x.started ? 'Refresh started' : x.message); } catch (err) { toast(err.message); }
+      setTimeout(draw, 4000);
+    });
+    clearTimeout(timer);
+    if (running) timer = setTimeout(draw, 15000);
+  };
+  draw();
+}
+
 async function renderSiteAdmin(main) {
   const { households } = await api('GET', '/api/site/households');
   const pending = households.filter((h) => h.status === 'pending');
@@ -1422,10 +1462,12 @@ async function renderSiteAdmin(main) {
   const head = '<thead><tr><th>Household</th><th>Started by</th><th>Email</th><th class="r">Members</th><th>Created</th><th>Status</th><th></th></tr></thead>';
   main.innerHTML = `
     <div class="page-head"><div><h2>${mine()} site admin</h2><p>Every new household waits here for your approval.</p></div></div>
+    ${refreshCardHTML()}
     <div class="card"><h3>Waiting for approval (${pending.length})</h3>
       ${pending.length ? `<div class="tablewrap"><table class="t">${head}<tbody>${pending.map(row).join('')}</tbody></table></div>` : '<p class="note">Nothing waiting.</p>'}</div>
     <div class="card"><h3>All households (${households.length})</h3><div class="tablewrap"><table class="t">${head}<tbody>${households.filter((h) => h.status !== 'pending').map(row).join('')}</tbody></table></div>
       <p class="note">Suspending signs everyone in that household out and blocks them until you reactivate it. Their data is kept. Owners are emailed when email is set up and they have an email address.</p></div>`;
+  wireRefreshCard(main);
   main.querySelectorAll('[data-a]').forEach((b) => (b.onclick = async () => {
     const h = households.find((x) => x.id === b.dataset.h);
     const verb = { approve: 'Approve', reject: 'Reject', suspend: 'Suspend', reactivate: 'Reactivate' }[b.dataset.a];

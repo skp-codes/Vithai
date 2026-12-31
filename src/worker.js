@@ -319,8 +319,33 @@ async function badges(env, me) {
 }
 
 // ---------------------------------------------------------------- site admin
+// Start the GitHub "Refresh fund data" workflow from the app, and report on its latest run.
+// Needs a GITHUB_TOKEN secret: a fine-grained token for the repo with Actions: Read and write.
+async function siteRefresh(env, method) {
+  const repo = env.GITHUB_REPO || 'skp-codes/Vithai', wf = 'refresh-data.yml';
+  const last = await env.DB.prepare("SELECT value FROM meta WHERE key = 'lastRefresh'").first();
+  if (!env.GITHUB_TOKEN) return json({ configured: false, repo, lastRefresh: last?.value || null });
+  const gh = (path, init = {}) => fetch(`https://api.github.com/repos/${repo}${path}`, { ...init, headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, accept: 'application/vnd.github+json', 'user-agent': 'vithai', 'x-github-api-version': '2022-11-28', ...(init.headers || {}) } });
+  const latest = async () => {
+    const r = await gh(`/actions/workflows/${wf}/runs?per_page=1`);
+    if (!r.ok) throw new HttpError(502, r.status === 401 || r.status === 403 || r.status === 404 ? 'GitHub refused the token: check it has Actions access to the repo.' : `GitHub said ${r.status}.`);
+    const x = (await r.json()).workflow_runs?.[0];
+    return x ? { status: x.status, conclusion: x.conclusion, createdAt: x.created_at, updatedAt: x.updated_at, url: x.html_url, event: x.event } : null;
+  };
+  if (method === 'GET') return json({ configured: true, repo, lastRefresh: last?.value || null, run: await latest() });
+  if (method === 'POST') {
+    const run = await latest();
+    if (run && run.status !== 'completed') return json({ started: false, run, message: 'A refresh is already running.' });
+    const r = await gh(`/actions/workflows/${wf}/dispatches`, { method: 'POST', body: JSON.stringify({ ref: env.GITHUB_REF || 'main' }) });
+    if (!r.ok) throw new HttpError(502, r.status === 401 || r.status === 403 || r.status === 404 ? 'GitHub refused the token: check it has Actions: Read and write on the repo.' : `GitHub said ${r.status}.`);
+    return json({ started: true });
+  }
+  throw new HttpError(405, 'Method not allowed');
+}
+
 async function siteAdminRoute(request, env, me, rest, method) {
   if (!isSiteAdmin(env, me)) throw new HttpError(403, 'Only the site admin can do that.');
+  if (rest === 'refresh') return siteRefresh(env, method);
   if (rest === 'households' && method === 'GET') {
     const { results } = await env.DB.prepare(
       `SELECT h.id, h.name, h.status, h.created_at,
